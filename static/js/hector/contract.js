@@ -1,4 +1,4 @@
-import { round4 } from "./util.js";
+import { round4, ipToDecimal } from "./util.js";
 import { parseYearsLeft } from "./player_analytics.js";
 
 export const POSITION_GROUPS = {
@@ -198,7 +198,7 @@ export function findComparablePlayers(playerDict, playerType, pool, filters = {}
     warMax = selectedWar + warPitcherRange;
     rwarMin = selectedRwar - rwarRange;
     rwarMax = selectedRwar + rwarRange;
-    const selectedIp = parseNumber(playerDict.IP ?? 0);
+    const selectedIp = ipToDecimal(playerDict.IP ?? 0);
     if (selectedIp > 0) minIp = Math.min(PITCHER_IP_FLOOR, selectedIp);
   }
 
@@ -225,7 +225,7 @@ export function findComparablePlayers(playerDict, playerType, pool, filters = {}
       if (selectedWrc > 0 && (pWrc <= 0 || !(wrcMin <= pWrc && pWrc <= wrcMax))) continue;
       if (selectedWar !== 0 && !(warMin <= pWar && pWar <= warMax)) continue;
     } else {
-      const pIp = parseNumber(p.IP ?? 0);
+      const pIp = ipToDecimal(p.IP ?? 0);
       if (pIp < minIp) continue;
       const pEra = parseNumber(p["ERA+"] ?? 0);
       const pFip = parseNumber(p["FIP-"] ?? 0);

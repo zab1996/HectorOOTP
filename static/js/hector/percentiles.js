@@ -3,7 +3,7 @@
 import { parseStarRating } from "./player_analytics.js";
 import { isMajorLeague } from "./league.js";
 import { batterDefenseGrade } from "./radar.js";
-import { ipToDecimalOrNull } from "./parse.js";
+import { ipToDecimalOrNull } from "./util.js";
 
 /**
  * Sample qualifiers for production-stat percentile pools. Ratings metrics are never gated.

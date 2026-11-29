@@ -5,7 +5,7 @@
 import { parseNumber, getWar } from "./player_analytics.js";
 import { isMajorLeague } from "./league.js";
 import { TEAM_SLOTS, batterPlayingTime } from "./teams.js";
-import { ipToDecimal } from "./parse.js";
+import { ipToDecimal } from "./util.js";
 import { pitcherRole } from "./percentiles.js";
 
 /** Prior games added when regressing W% toward .500 (W+0.5k)/(G+k). */

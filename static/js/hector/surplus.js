@@ -24,6 +24,7 @@ import {
   hasExtension,
 } from "./player_analytics.js";
 import { isMajorLeague } from "./league.js";
+import { ipToDecimal } from "./util.js";
 import { dollarWarPool, ARB_SALARY_ESCALATOR } from "./dollar_war.js";
 
 export const DEFAULT_SURPLUS_CONFIG = Object.freeze({
@@ -62,7 +63,7 @@ export function agingDelta(age) {
 
 /** Plate appearances (or a proxy from games) / innings pitched for the sample-weight. */
 export function sampleSize(player, type, cfg = DEFAULT_SURPLUS_CONFIG) {
-  if (type === "pitcher") return Math.max(0, parseNumber(player.IP ?? 0));
+  if (type === "pitcher") return Math.max(0, ipToDecimal(player.IP ?? 0));
   const pa = parseNumber(player.PA ?? 0);
   if (pa > 0) return pa;
   return Math.max(0, parseNumber(player["G (Batter)"] ?? player.G ?? 0)) * cfg.batterPaPerGame;

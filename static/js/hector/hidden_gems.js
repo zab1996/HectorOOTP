@@ -4,6 +4,7 @@
  */
 
 import { getAge, parseNumber, STAR_TO_RATING_SCALE } from "./player_analytics.js";
+import { ipToDecimal } from "./util.js";
 import { isMajorLeague } from "./league.js";
 import { teamListByAbbr } from "./team_list.js";
 import { primaryPos, salaryGroupKeyDetail } from "./team_salary.js";
@@ -196,7 +197,7 @@ function gamesPlayed(player) {
 }
 
 function inningsPitched(player) {
-  return parseNumber(player.IP ?? 0);
+  return ipToDecimal(player.IP ?? 0);
 }
 
 /** Qualifying pitches: current arsenal grades ≥ min. */

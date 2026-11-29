@@ -2,7 +2,7 @@ import { round2 } from "./util.js";
 import { shouldHideNonMajor } from "./league.js";
 import { teamPitcherStatScore, teamBatterStatSplit } from "./team_stats.js";
 import { parseSalary, getWar, parseNumber } from "./player_analytics.js";
-import { ipToDecimal } from "./parse.js";
+import { ipToDecimal } from "./util.js";
 import { pitcherRole } from "./percentiles.js";
 
 /**

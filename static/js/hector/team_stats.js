@@ -3,7 +3,7 @@
  * Does NOT change Pitchers/Batters player scoring (stat_weights.js).
  */
 import { round2 } from "./util.js";
-import { ipToDecimal } from "./parse.js";
+import { ipToDecimal } from "./util.js";
 import {
   parseStatValue,
   hasStatCell,

@@ -1,4 +1,4 @@
-import { round2 } from "./util.js";
+import { round2, ipToDecimal } from "./util.js";
 import {
   DEFAULT_PITCHER_WEIGHTS,
   pitcherWeightsWithDefaults,
@@ -31,7 +31,7 @@ export function calculatePitcherStatScore(player, statWeightsModule = null) {
   const ip =
     ipRaw == null || String(ipRaw).trim() === "" || String(ipRaw).trim() === "-"
       ? 0
-      : parseStatValue(ipRaw);
+      : ipToDecimal(ipRaw);
   if (ip < minIp) return [null, false];
 
   const primaryKeys = ["WAR (Pitcher)", "ERA+", "rWAR"];

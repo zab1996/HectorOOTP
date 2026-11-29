@@ -27,24 +27,7 @@ export const REQUIRED_BATTER_FIELDS = [
  * Fractional part is outs (.0/.1/.2); anything else is treated as a true decimal.
  * Blank / "-" / non-numeric → 0 (use ipToDecimalOrNull when missing matters).
  */
-export function ipToDecimalOrNull(val) {
-  if (val == null) return null;
-  const s = String(val).trim().replace(/,/g, "");
-  if (!s || s === "-" || s === "—" || s === "N/A") return null;
-  const m = s.match(/^(-?\d+)(?:\.(\d+))?$/);
-  if (!m) {
-    const n = parseFloat(s);
-    return Number.isFinite(n) ? n : null;
-  }
-  const whole = parseInt(m[1], 10);
-  if (m[2] == null) return whole;
-  if (m[2].length === 1 && m[2] <= "2") return whole + parseInt(m[2], 10) / 3;
-  return parseFloat(s);
-}
-
-export function ipToDecimal(val) {
-  return ipToDecimalOrNull(val) ?? 0;
-}
+export { ipToDecimalOrNull, ipToDecimal } from "./util.js";
 
 /** VELO export is a range ("93-95"); returns the midpoint (single numbers pass through). */
 export function veloMidpoint(val) {
