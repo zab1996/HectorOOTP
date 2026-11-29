@@ -152,7 +152,7 @@
       </div>
       <div>
         <dt>SP Stats / RP Stats / Pitching Stats</dt>
-        <dd>Stats mode: weighted WAR, ERA+, rWAR, FIP, SIERA (lower FIP/SIERA better); RP also includes HLD. IP is not in the score. No Min IP floor on Teams. Pitching Stats = SP + RP.</dd>
+        <dd>Stats mode: weighted WAR, ERA+, rWAR, FIP, SIERA (lower FIP/SIERA better); RP also includes HLD. IP is not in the score (it weights the average). No Min IP floor on Teams. <strong>Team slot model:</strong> only the top 9 batters (by PA, or by Total in ratings mode), top 5 SP and top 7 RP (by IP, or Total in ratings mode) count; each bucket is the PA/IP-weighted average × filled slots, so roster size doesn’t inflate a club. Pitchers with POS “P” are bucketed by IP per appearance. Pitching Stats = SP + RP.</dd>
       </div>
       <div>
         <dt>Offense Stats</dt>
@@ -172,7 +172,7 @@
       </div>
       <div>
         <dt>Neutral park</dt>
-        <dd>Toggle on Compare and Trade. Estimates park-sensitive counting/raw rates as if PF = 1.0 using the player’s home-team factors from Team List: <code>adjusted = raw / PF</code> (PF HR for HR and HR/9; PF AVG for AVG/OBP/SLG/OPS/ISO/wOBA; overall PF for ERA/WHIP/FIP). On Trade, also scales each player’s <strong>Total</strong> (and side Stats Total / Overall comparison): batters × 1/√(PF AVG × PF HR), pitchers × PF (clamped ~0.80–1.25). <strong>Does not</strong> change OPS+, wRC+, ERA+, FIP-, WAR, or Curr/Pot. Disabled until a Team List is uploaded. Preference is shared across Compare and Trade.</dd>
+        <dd>Toggle on Compare and Trade. Estimates park-sensitive counting/raw rates as if PF = 1.0 using the player’s home-team factors from Team List. A season has only ~half home games, so factors apply at <strong>half weight</strong>: <code>adjusted = raw / (0.5·PF + 0.5)</code>. AVG/OBP use PF AVG; SLG/OPS/wOBA use the mean of PF HR and PF; HR and HR/9 use PF HR; ERA/WHIP/FIP use overall PF; ISO = adjusted SLG − adjusted AVG. Trade <strong>Total</strong> is <strong>not</strong> park-scaled (Total is built from park-independent ratings, and WAR / wRC+ / ERA+ are already park-adjusted). <strong>Does not</strong> change OPS+, wRC+, ERA+, FIP-, WAR, or Curr/Pot. Disabled until a Team List is uploaded. Preference is shared across Compare and Trade.</dd>
       </div>
     </dl>
   </section>
@@ -397,12 +397,12 @@
 
   <section id="percentiles" class="panel glossary-section">
     <h2>Percentiles &amp; player card</h2>
-    <p class="glossary-lead">Right-click (or Ctrl/Cmd-click) a player row for league-wide percentile bars, best/worst metrics, and archetype fits. Roster cards use <strong>Major League / MLB players only</strong> (blank Lev excluded). Batter bars include <strong>Defense</strong> (average of position tools, same as the radar DEF axis) and <strong>ZR</strong>. Draft and IFA cards rank ratings vs their own tab pools instead. OVR/POT star ratings are not included in percentiles. Tiers: Elite 90–100, Above Avg 70–89, Average 40–69, Below Avg 20–39, Poor 0–19.</p>
+    <p class="glossary-lead">Right-click (or Ctrl/Cmd-click) a player row for league-wide percentile bars, best/worst metrics, and archetype fits. Roster cards use <strong>Major League / MLB players only</strong> (blank Lev excluded). Batter bars include <strong>Defense</strong> (average of position tools, same as the radar DEF axis) and <strong>ZR</strong>. Draft and IFA cards rank ratings vs their own tab pools instead. OVR/POT star ratings are not included in percentiles. A real 0 (0.00 HR/9, 0.0 WAR, 0 ZR) is ranked as a value; only blank/“-” cells are missing. Production-stat pools need a minimum sample (batters PA ≥ 100 or G ≥ 30; SP IP ≥ 40; RP IP ≥ 15) and pitcher stats rank SP vs SP and RP vs RP; ratings pools use every major leaguer. Players below the floor show ratings percentiles only. Innings use baseball notation (45.2 = 45⅔). Tiers: Elite 90–100, Above Avg 70–89, Average 40–69, Below Avg 20–39, Poor 0–19.</p>
   </section>
 
   <section id="archetypes" class="panel glossary-section">
     <h2>Franchise archetypes</h2>
-    <p class="glossary-lead">Seventeen team-building philosophies. Each has a checklist of ratings/stats; contributions use <em>smooth curves</em> between thresholds (so SPE 69 is nearly as good as 70, not a cliff). Fit % is that total, capped at 100.</p>
+    <p class="glossary-lead">Seventeen team-building philosophies. Each has a checklist of ratings/stats; contributions use <em>smooth curves</em> between thresholds (so SPE 69 is nearly as good as 70, not a cliff). Fit % is that total, capped at 100. For curves where lower is better (age, K%, salary), values below the first threshold earn the full first-threshold points (17–18-year-olds still score for Youth/Prospect). Production rates (ISO, SLG, OBP, wOBA, BB%, K%, wRC+, ERA+) are shrunk toward league average by sample: <code>x = base + (x − base)·n/(n+k)</code> with k = 200 PA (batters) or 60 IP (pitchers). Radar: ARS = mean of the best 3 pitches; DEF is position-weighted (C: ability/framing 40% each, arm 20%; SS/2B/CF range-heavy; 1B light).</p>
     <dl class="glossary-list">
       <div>
         <dt>Fit %</dt>
@@ -413,7 +413,7 @@
 
   <section id="league" class="panel glossary-section">
     <h2>League Analysis</h2>
-    <p class="glossary-lead">Under <strong>More → League Analysis</strong>. Needs a Team List upload plus Player List. Standings, parks, DIV, and year-over-year come from Team List; batting/pitching WAR are summed from <strong>majors</strong> roster players by ORG (not Team List WAR columns).</p>
+    <p class="glossary-lead">Under <strong>More → League Analysis</strong>. Needs a Team List upload plus Player List. Standings, parks, DIV, and year-over-year come from Team List; batting/pitching WAR come from <strong>explicit majors</strong> roster players by ORG (not Team List WAR columns) using the slot model: top 9 batters by PA plus top 5 SP and 7 RP by IP (bench WAR is excluded so deeper rosters aren’t favored).</p>
     <dl class="glossary-list">
       <div>
         <dt>Environment</dt>
@@ -429,11 +429,11 @@
       </div>
       <div>
         <dt>Super teams</dt>
-        <dd>Both batting and pitching WAR at or above the ~90th percentile among clubs (requires ≥10 teams).</dd>
+        <dd>Both batting and pitching WAR at or above the ~90th percentile among clubs (works with any number of clubs).</dd>
       </div>
       <div>
         <dt>Year-over-year</dt>
-        <dd>Current W% − ly%. <strong>Wins +/- (pace)</strong> = projected full-season wins at current W% minus last year’s wins; season length is the median of last year’s W+L across clubs (so mid-season standings don’t look like huge win deficits). Needs ly% / lyW / lyL on the Team List export.</dd>
+        <dd>Current W% − ly%, with both W% regressed toward .500 as (W + 0.5·70) / (G + 70) so small samples don’t look like real swings. <strong>Wins +/- (pace)</strong> = projected full-season wins at regressed current W% minus last year’s wins; season length is the median of last year’s W+L across clubs (so mid-season standings don’t look like huge win deficits). Needs ly% / lyW / lyL on the Team List export.</dd>
       </div>
     </dl>
   </section>

@@ -3,6 +3,19 @@
 import { parseStarRating } from "./player_analytics.js";
 import { isMajorLeague } from "./league.js";
 import { batterDefenseGrade } from "./radar.js";
+import { ipToDecimalOrNull } from "./parse.js";
+
+/**
+ * Sample qualifiers for production-stat percentile pools. Ratings metrics are never gated.
+ * Batters qualify with PA >= minPA OR G >= minG (PA column is absent in some exports).
+ * Pitchers qualify by role: SP IP >= minIpSp, RP/CL IP >= minIpRp.
+ */
+export const PERCENTILE_QUALIFIERS = {
+  minPA: 100,
+  minG: 30,
+  minIpSp: 40,
+  minIpRp: 15,
+};
 
 export const PERCENTILE_TIERS = {
   elite: { min: 90, max: 100, icon: "💎", label: "Elite", color: "#3b82f6" },
@@ -31,18 +44,18 @@ export function percentileBarColor(percentile) {
 }
 
 export const BATTER_METRICS = {
-  "wRC+": { key: "wRC+", label: "wRC+", inverse: false },
-  WAR: { key: "WAR (Batter)", fallback: "WAR", label: "WAR", inverse: false },
-  "OPS+": { key: "OPS+", label: "OPS+", inverse: false },
-  OPS: { key: "OPS", label: "OPS", inverse: false },
-  wOBA: { key: "wOBA", label: "wOBA", inverse: false },
-  AVG: { key: "AVG", label: "AVG", inverse: false },
-  OBP: { key: "OBP", label: "OBP", inverse: false },
-  SLG: { key: "SLG", label: "SLG", inverse: false },
-  ISO: { key: "ISO", label: "ISO", inverse: false },
-  "BB%": { key: "BB% (Batter)", fallback: "BB%", label: "BB%", inverse: false },
-  "SO%": { key: "SO% (Batter)", fallback: "SO%", label: "SO%", inverse: true },
-  ZR: { key: "ZR", label: "ZR", inverse: false },
+  "wRC+": { key: "wRC+", label: "wRC+", inverse: false, sample: true },
+  WAR: { key: "WAR (Batter)", fallback: "WAR", label: "WAR", inverse: false, sample: true },
+  "OPS+": { key: "OPS+", label: "OPS+", inverse: false, sample: true },
+  OPS: { key: "OPS", label: "OPS", inverse: false, sample: true },
+  wOBA: { key: "wOBA", label: "wOBA", inverse: false, sample: true },
+  AVG: { key: "AVG", label: "AVG", inverse: false, sample: true },
+  OBP: { key: "OBP", label: "OBP", inverse: false, sample: true },
+  SLG: { key: "SLG", label: "SLG", inverse: false, sample: true },
+  ISO: { key: "ISO", label: "ISO", inverse: false, sample: true },
+  "BB%": { key: "BB% (Batter)", fallback: "BB%", label: "BB%", inverse: false, sample: true },
+  "SO%": { key: "SO% (Batter)", fallback: "SO%", label: "SO%", inverse: true, sample: true },
+  ZR: { key: "ZR", label: "ZR", inverse: false, sample: true },
   CON: { key: "CON", label: "Contact", inverse: false },
   POW: { key: "POW", label: "Power", inverse: false },
   EYE: { key: "EYE", label: "Eye", inverse: false },
@@ -54,20 +67,20 @@ export const BATTER_METRICS = {
     /** Position tools average (same as radar DEF); DH / no tools → skipped. */
     compute: (p) => {
       const g = batterDefenseGrade(p);
-      return g?.cur ?? 0;
+      return g?.cur ?? null;
     },
   },
 };
 
 export const PITCHER_METRICS = {
-  WAR: { key: "WAR (Pitcher)", fallback: "WAR", label: "WAR", inverse: false },
-  "ERA+": { key: "ERA+", label: "ERA+", inverse: false },
-  FIP: { key: "FIP", label: "FIP", inverse: true },
-  "FIP-": { key: "FIP-", label: "FIP-", inverse: true },
-  SIERA: { key: "SIERA", label: "SIERA", inverse: true },
-  "K/9": { key: "K/9", label: "K/9", inverse: false },
-  "BB/9": { key: "BB/9", label: "BB/9", inverse: true },
-  "HR/9": { key: "HR/9", label: "HR/9", inverse: true },
+  WAR: { key: "WAR (Pitcher)", fallback: "WAR", label: "WAR", inverse: false, sample: true },
+  "ERA+": { key: "ERA+", label: "ERA+", inverse: false, sample: true },
+  FIP: { key: "FIP", label: "FIP", inverse: true, sample: true },
+  "FIP-": { key: "FIP-", label: "FIP-", inverse: true, sample: true },
+  SIERA: { key: "SIERA", label: "SIERA", inverse: true, sample: true },
+  "K/9": { key: "K/9", label: "K/9", inverse: false, sample: true },
+  "BB/9": { key: "BB/9", label: "BB/9", inverse: true, sample: true },
+  "HR/9": { key: "HR/9", label: "HR/9", inverse: true, sample: true },
   STU: { key: "STU", label: "Stuff", inverse: false },
   MOV: { key: "MOV", label: "Movement", inverse: false },
   CON: { key: "CON", label: "Control", inverse: false },
@@ -111,33 +124,68 @@ export function majorLeaguePlayers(players) {
   return (players || []).filter((p) => isMajorLeague(p) === true);
 }
 
+function isBlankCell(v) {
+  const t = String(v ?? "").trim();
+  return t === "" || t === "-" || t === "—" || t === "N/A";
+}
+
+/**
+ * Metric value for a player, or null when missing (blank / "-" / NaN).
+ * A genuine 0 (0.00 HR/9, 0.0 WAR, 0 ZR) is returned as 0, never dropped.
+ */
 export function getMetricValue(player, metricConfig) {
   if (typeof metricConfig?.compute === "function") {
     const n = metricConfig.compute(player);
-    return Number.isFinite(n) ? n : 0;
+    return Number.isFinite(n) ? n : null;
   }
   const key = metricConfig.key || "";
   const fallback = metricConfig.fallback || "";
-  let val = player[key] ?? "";
-  if ((!val || val === "-") && fallback) val = player[fallback] ?? "";
-  return parseStarRating(val);
+  let val = player[key];
+  if (isBlankCell(val) && fallback) val = player[fallback];
+  if (isBlankCell(val)) return null;
+  const n = parseStarRating(val);
+  return Number.isFinite(n) ? n : null;
 }
 
-export function calculatePercentile(value, allValues, inverse = false) {
-  if (!allValues || !allValues.length) return 50;
-  const filtered = allValues.filter((v) => v !== 0);
-  if (!filtered.length) return 50;
+/** "SP" or "RP" bucket for pitcher pools (P / unknown POS decided by innings per appearance). */
+export function pitcherRole(p) {
+  const pos = String(p?.POS || "").trim().toUpperCase();
+  if (pos === "SP") return "SP";
+  if (pos === "RP" || pos === "CL") return "RP";
+  const ip = ipToDecimalOrNull(p?.IP);
+  const g = Number(p?.["G (Pitcher)"] ?? p?.G);
+  if (ip != null && Number.isFinite(g) && g > 0) return ip / g >= 3 ? "SP" : "RP";
+  return "RP";
+}
 
-  let countWorse;
-  let countEqual;
-  if (inverse) {
-    countWorse = filtered.filter((v) => v > value).length;
-    countEqual = filtered.filter((v) => v === value).length;
-  } else {
-    countWorse = filtered.filter((v) => v < value).length;
-    countEqual = filtered.filter((v) => v === value).length;
+export function batterQualifies(p, q = PERCENTILE_QUALIFIERS) {
+  const pa = Number(String(p?.PA ?? "").replace(/,/g, ""));
+  if (Number.isFinite(pa) && !isBlankCell(p?.PA) && pa >= q.minPA) return true;
+  const g = Number(String(p?.["G (Batter)"] ?? p?.G ?? "").replace(/,/g, ""));
+  return Number.isFinite(g) && !isBlankCell(p?.["G (Batter)"] ?? p?.G) && g >= q.minG;
+}
+
+export function pitcherQualifies(p, q = PERCENTILE_QUALIFIERS) {
+  const ip = ipToDecimalOrNull(p?.IP);
+  if (ip == null) return false;
+  return ip >= (pitcherRole(p) === "SP" ? q.minIpSp : q.minIpRp);
+}
+
+/**
+ * Percentile of value within allValues (mid-rank for ties). Zeros are real values.
+ * Empty pool → 50.
+ */
+export function calculatePercentile(value, allValues, inverse = false) {
+  const pool = (allValues || []).filter((v) => Number.isFinite(v));
+  if (!pool.length || !Number.isFinite(value)) return 50;
+
+  let countWorse = 0;
+  let countEqual = 0;
+  for (const v of pool) {
+    if (v === value) countEqual += 1;
+    else if (inverse ? v > value : v < value) countWorse += 1;
   }
-  const percentile = ((countWorse + 0.5 * countEqual) / filtered.length) * 100;
+  const percentile = ((countWorse + 0.5 * countEqual) / pool.length) * 100;
   return Math.max(0, Math.min(100, Math.round(percentile)));
 }
 
@@ -170,6 +218,8 @@ export class PercentileCalculator {
   constructor() {
     this.batterDistributions = {};
     this.pitcherDistributions = {};
+    this.pitcherRoleDistributions = { SP: {}, RP: {} };
+    this._qualifiers = PERCENTILE_QUALIFIERS;
     this._batterMetrics = BATTER_METRICS;
     this._pitcherMetrics = PITCHER_METRICS;
     this._cacheValid = false;
@@ -190,71 +240,88 @@ export class PercentileCalculator {
     const poolBatters = majorsOnly ? majorLeaguePlayers(batters) : batters || [];
     const poolPitchers = majorsOnly ? majorLeaguePlayers(pitchers) : pitchers || [];
 
+    const sortNum = (arr) => arr.slice().sort((x, y) => x - y);
+    const qual = opts.qualifiers || PERCENTILE_QUALIFIERS;
+    this._qualifiers = qual;
+
+    // Batters: one pool per metric; production stats only from qualified batters.
     this.batterDistributions = {};
     for (const [metricName, config] of Object.entries(batterMetrics)) {
       const values = [];
       for (const batter of poolBatters) {
+        if (config.sample && !batterQualifies(batter, qual)) continue;
         const val = getMetricValue(batter, config);
-        if (val !== 0) values.push(val);
+        if (val != null) values.push(val);
       }
-      this.batterDistributions[metricName] = values.slice().sort((a, b) => a - b);
+      this.batterDistributions[metricName] = sortNum(values);
     }
+
+    // Pitchers: production stats rank SP vs SP / RP vs RP; ratings use the whole pool.
     this.pitcherDistributions = {};
+    this.pitcherRoleDistributions = { SP: {}, RP: {} };
     for (const [metricName, config] of Object.entries(pitcherMetrics)) {
-      const values = [];
+      const all = [];
+      const byRole = { SP: [], RP: [] };
       for (const pitcher of poolPitchers) {
+        if (config.sample && !pitcherQualifies(pitcher, qual)) continue;
         const val = getMetricValue(pitcher, config);
-        if (val !== 0) values.push(val);
+        if (val == null) continue;
+        all.push(val);
+        byRole[pitcherRole(pitcher)].push(val);
       }
-      this.pitcherDistributions[metricName] = values.slice().sort((a, b) => a - b);
+      this.pitcherDistributions[metricName] = sortNum(all);
+      this.pitcherRoleDistributions.SP[metricName] = sortNum(byRole.SP);
+      this.pitcherRoleDistributions.RP[metricName] = sortNum(byRole.RP);
     }
     this._cacheValid = true;
   }
 
-  getBatterPercentiles(batter) {
-    if (!this._cacheValid) return {};
+  _percentileEntries(player, metrics, distFor, qualifies) {
     const results = {};
-    for (const [metricName, config] of Object.entries(this._batterMetrics)) {
-      const value = getMetricValue(batter, config);
-      const distribution = this.batterDistributions[metricName] || [];
-      if (!distribution.length || value === 0) continue;
+    for (const [metricName, config] of Object.entries(metrics)) {
+      if (config.sample && !qualifies(player)) continue;
+      const value = getMetricValue(player, config);
+      if (value == null) continue;
+      const distribution = distFor(metricName, config);
+      if (!distribution || !distribution.length) continue;
       const inverse = config.inverse || false;
       const percentile = calculatePercentile(value, distribution, inverse);
-      const tier = getPercentileTier(percentile);
-      const bar = generatePercentileBar(percentile);
       results[metricName] = {
         label: config.label,
         value,
         percentile,
-        tier,
-        bar,
+        tier: getPercentileTier(percentile),
+        bar: generatePercentileBar(percentile),
         inverse,
       };
     }
     return results;
   }
 
+  getBatterPercentiles(batter) {
+    if (!this._cacheValid) return {};
+    const q = this._qualifiers || PERCENTILE_QUALIFIERS;
+    return this._percentileEntries(
+      batter,
+      this._batterMetrics,
+      (name) => this.batterDistributions[name],
+      (p) => batterQualifies(p, q),
+    );
+  }
+
   getPitcherPercentiles(pitcher) {
     if (!this._cacheValid) return {};
-    const results = {};
-    for (const [metricName, config] of Object.entries(this._pitcherMetrics)) {
-      const value = getMetricValue(pitcher, config);
-      const distribution = this.pitcherDistributions[metricName] || [];
-      if (!distribution.length || value === 0) continue;
-      const inverse = config.inverse || false;
-      const percentile = calculatePercentile(value, distribution, inverse);
-      const tier = getPercentileTier(percentile);
-      const bar = generatePercentileBar(percentile);
-      results[metricName] = {
-        label: config.label,
-        value,
-        percentile,
-        tier,
-        bar,
-        inverse,
-      };
-    }
-    return results;
+    const q = this._qualifiers || PERCENTILE_QUALIFIERS;
+    const role = pitcherRole(pitcher);
+    return this._percentileEntries(
+      pitcher,
+      this._pitcherMetrics,
+      (name, config) =>
+        config.sample
+          ? this.pitcherRoleDistributions?.[role]?.[name]
+          : this.pitcherDistributions[name],
+      (p) => pitcherQualifies(p, q),
+    );
   }
 
   getPlayerSummary(player, playerType = "batter") {

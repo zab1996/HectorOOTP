@@ -4,6 +4,17 @@
  */
 import { parseNumber, getWar } from "./player_analytics.js";
 import { isMajorLeague } from "./league.js";
+import { TEAM_SLOTS, batterPlayingTime } from "./teams.js";
+import { ipToDecimal } from "./parse.js";
+import { pitcherRole } from "./percentiles.js";
+
+/** Prior games added when regressing W% toward .500 (W+0.5k)/(G+k). */
+export const WIN_PCT_REGRESSION_K = 70;
+
+export function regressedWinPct(w, l, k = WIN_PCT_REGRESSION_K) {
+  const g = w + l;
+  return (w + 0.5 * k) / (g + k);
+}
 
 function mean(arr) {
   if (!arr.length) return 0;
@@ -26,7 +37,7 @@ function median(arr) {
 
 /** Approx 90th percentile (Portal statistics.quantiles n=10 last cut). */
 function p90(values) {
-  if (values.length < 10) return 0;
+  if (!values.length) return 0;
   const s = [...values].sort((a, b) => a - b);
   const idx = Math.min(s.length - 1, Math.ceil(0.9 * s.length) - 1);
   return s[Math.max(0, idx)];
@@ -42,34 +53,52 @@ function winPct(team) {
 }
 
 /**
- * Attach majors roster WAR (batter / pitcher) to each Team List row by Abbr ↔ ORG.
+ * Attach majors WAR (batter / pitcher) to each Team List row by Abbr ↔ ORG.
+ * Slot model: top 9 batters by PA (G×3.7 fallback), top 5 SP + 7 RP by IP, so roster size
+ * doesn't inflate totals. Full-roster sums are kept as batting_war_all / pitching_war_all.
+ * Only explicit majors (Lev === Major League) count; POS "P" is bucketed by IP/G.
  */
-export function enrichTeamsWithRosterWar(teamList, pitchers, batters) {
-  const batWar = new Map();
-  const pitWar = new Map();
+export function enrichTeamsWithRosterWar(teamList, pitchers, batters, opts = {}) {
+  const slots = { ...TEAM_SLOTS, ...(opts.slots || {}) };
+  const bat = new Map();
+  const pit = new Map();
+  const push = (map, org, item) => {
+    if (!map.has(org)) map.set(org, []);
+    map.get(org).push(item);
+  };
 
   for (const b of batters || []) {
-    if (isMajorLeague(b) === false) continue;
+    if (isMajorLeague(b) !== true) continue;
     const org = String(b.ORG || "").trim().toUpperCase();
     if (!org) continue;
-    batWar.set(org, (batWar.get(org) || 0) + getWar(b, "batter"));
+    push(bat, org, { war: getWar(b, "batter"), pa: batterPlayingTime(b) });
   }
   for (const p of pitchers || []) {
-    if (isMajorLeague(p) === false) continue;
+    if (isMajorLeague(p) !== true) continue;
     const org = String(p.ORG || "").trim().toUpperCase();
     if (!org) continue;
-    pitWar.set(org, (pitWar.get(org) || 0) + getWar(p, "pitcher"));
+    push(pit, org, { war: getWar(p, "pitcher"), ip: ipToDecimal(p.IP), role: pitcherRole(p) });
   }
+
+  const sum = (arr) => arr.reduce((a, x) => a + x.war, 0);
+  const top = (arr, n, key) => [...arr].sort((a, b) => b[key] - a[key] || b.war - a.war).slice(0, n);
+  const r1 = (x) => Math.round(x * 10) / 10;
 
   return (teamList || []).map((t) => {
     const key = String(t.abbr || "").trim().toUpperCase();
-    const batting_war = Math.round((batWar.get(key) || 0) * 10) / 10;
-    const pitching_war = Math.round((pitWar.get(key) || 0) * 10) / 10;
+    const bs = bat.get(key) || [];
+    const ps = pit.get(key) || [];
+    const sp = ps.filter((x) => x.role === "SP");
+    const rp = ps.filter((x) => x.role === "RP");
+    const batting_war = r1(sum(top(bs, slots.batters, "pa")));
+    const pitching_war = r1(sum(top(sp, slots.sp, "ip")) + sum(top(rp, slots.rp, "ip")));
     return {
       ...t,
       batting_war,
       pitching_war,
-      total_war: Math.round((batting_war + pitching_war) * 10) / 10,
+      total_war: r1(batting_war + pitching_war),
+      batting_war_all: r1(sum(bs)),
+      pitching_war_all: r1(sum(ps)),
     };
   });
 }
@@ -102,8 +131,9 @@ export function calculateLeagueEnvironment(teams) {
     result.park_factors[`${col}_max`] = Math.round(Math.max(...values) * 1000) / 1000;
   }
 
-  const battingWars = teams.map((t) => t.batting_war || 0).filter((w) => w > 0);
-  const pitchingWars = teams.map((t) => t.pitching_war || 0).filter((w) => w > 0);
+  // Keep zero / negative team WAR; only drop teams with no WAR data at all.
+  const battingWars = teams.map((t) => t.batting_war).filter((w) => Number.isFinite(w));
+  const pitchingWars = teams.map((t) => t.pitching_war).filter((w) => Number.isFinite(w));
   if (battingWars.length) {
     result.batting_war = {
       mean: Math.round(mean(battingWars) * 10) / 10,
@@ -266,7 +296,7 @@ export function analyzeTalentDistribution(teams) {
   result.top_teams = teamTalent.slice(0, 5);
   result.bottom_teams = teamTalent.slice(-5);
 
-  if (teamTalent.length >= 10) {
+  if (teamTalent.length) {
     const bat90 = p90(teamTalent.map((t) => t.batting_war));
     const pit90 = p90(teamTalent.map((t) => t.pitching_war));
     for (const team of teamTalent) {
@@ -334,12 +364,8 @@ export function analyzeYearOverYearTrends(teams) {
   result.season_games = seasonGames || null;
 
   const teamChanges = [];
-  let totalChange = 0;
-  let teamsWithLy = 0;
 
   for (const team of teams) {
-    const currPct = winPct(team);
-    const lyPct = parseNumber(team.ly_pct ?? 0);
     const currWins = parseNumber(team.w ?? 0);
     const currLosses = parseNumber(team.l ?? 0);
     const lyWins = parseNumber(team.ly_w ?? 0);
@@ -348,9 +374,12 @@ export function analyzeYearOverYearTrends(teams) {
     const teamLyGames = lyWins + lyLosses;
     const fullSeason = seasonGames || teamLyGames;
 
-    if (currPct > 0 && lyPct > 0 && currGames > 0 && fullSeason > 0) {
+    if (currGames > 0 && teamLyGames > 0 && fullSeason > 0) {
+      // Regress both W% toward .500 so a hot/cold 20-game sample isn't read as a true change.
+      const currPct = regressedWinPct(currWins, currLosses);
+      const lyPct = regressedWinPct(lyWins, lyLosses);
       const change = currPct - lyPct;
-      // Pace current W% over a full season (from last year’s schedule length).
+      // Pace regressed current W% over a full season (from last year’s schedule length).
       const projectedWins = currPct * fullSeason;
       const winsChange = Math.round(projectedWins - lyWins);
       teamChanges.push({
@@ -358,15 +387,15 @@ export function analyzeYearOverYearTrends(teams) {
         team_name: team.name || "",
         division: team.div || "",
         current_pct: currPct,
+        raw_current_pct: currWins / currGames,
         ly_pct: lyPct,
+        raw_ly_pct: lyWins / teamLyGames,
         pct_change: Math.round(change * 1000) / 1000,
         wins_change: winsChange,
         projected_wins: Math.round(projectedWins * 10) / 10,
         games_played: currGames,
         season_games: fullSeason,
       });
-      totalChange += change;
-      teamsWithLy += 1;
     }
   }
 
@@ -374,14 +403,6 @@ export function analyzeYearOverYearTrends(teams) {
   result.all_changes = teamChanges;
   result.biggest_improvers = teamChanges.slice(0, 5);
   result.biggest_decliners = teamChanges.slice(-5);
-
-  if (teamsWithLy > 0) {
-    const avgChange = totalChange / teamsWithLy;
-    if (avgChange > 0.01) result.league_trend = "improving";
-    else if (avgChange < -0.01) result.league_trend = "declining";
-    else result.league_trend = "stable";
-    result.avg_win_pct_change = Math.round(avgChange * 1000) / 1000;
-  }
 
   const divisions = {};
   for (const ch of teamChanges) {
