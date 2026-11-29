@@ -94,6 +94,11 @@ function yearCell(slot, colIdx) {
   if (slot.kind === "exp") {
     return `<td class="salary-year-cell${current}"><span class="salary-exp-badge tip" data-tip="Pre-arb / arb control year expires — not labeled FA (status may change).">EXP</span></td>`;
   }
+  if (slot.projected) {
+    return `<td class="salary-year-cell salary-year-${slot.kind}${current}">
+    <span class="salary-amt tip" data-tip="Projected: arbitration salary escalates ~×1.4 per year.">~${escapeHtml(formatMoneyM(slot.amountM))}</span>
+  </td>`;
+  }
   return `<td class="salary-year-cell salary-year-${slot.kind}${current}">
     <span class="salary-amt">${escapeHtml(formatMoneyM(slot.amountM))}</span>
   </td>`;

@@ -216,11 +216,19 @@
         <dt>WAR (sum)</dt>
         <dd>Raw WAR added across players on that side of the trade.</dd>
         <dt>Contract Δ</dt>
-        <dd>Sum of (WAR × pool median $/WAR − SLR) for that side. Positive means under the pool rate. A modest capped version of this is folded into Overall.</dd>
+        <dd>Sum of (max(WAR, 0) × pool median $/WAR − SLR) for that side, so an overpaid low-WAR player is negative. Positive means under the pool rate. A modest capped version of this is folded into Overall.</dd>
       </div>
       <div>
         <dt>Draft pick value</dt>
-        <dd>R1P1 targets ~65% of the best player Total in the loaded file. Value falls by pick slot (exponential curve) and by round.</dd>
+        <dd>R1P1 = <strong>65 normalised points</strong> on the same 0–100 scale as players (best pitcher / best batter = 100); previously it was 65% of the <em>raw</em> max score, which overvalued picks. Value falls by pick slot (exponential curve) and by round; the late-round position-importance factor ramps continuously from 0.5 (round 10) down to 0.1 (last round).</dd>
+      </div>
+      <div>
+        <dt>Replacement-level adjustment</dt>
+        <dd>Toggle (default on). Each player counts <code>max(0, norm − repl)<sup>1.35</sup></code> with <em>repl</em> = 25th percentile of normalised Totals among MLB-rostered players of that type (batters / pitchers), so three scrubs no longer equal one star. Picks keep a fixed fraction of a 100-pt player on the adjusted scale. Both <strong>Total (raw)</strong> and <strong>Total (repl-adj)</strong> are shown; Overall follows the toggle. WAR-based Contract Δ is converted to normalised points per WAR = 100 ÷ best WAR of that type, then added to either total.</dd>
+      </div>
+      <div>
+        <dt>Surplus PV (multi-year)</dt>
+        <dd><code>Σ<sub>t</sub> (WAR<sub>t</sub> × pool $/WAR − Salary<sub>t</sub>) ÷ (1 + r)<sup>t</sup></code> over years of control (YL; extension years ECV/ETY appended), default r = 8% (editable on Trade and Contract). <strong>WAR<sub>t</sub></strong>: season WAR regressed to a ratings prior (linear fit of WAR on Total within the same SP / RP / batter pool, MLB players) with weight PA/(PA+300) (batters; games × 4 if PA is missing) or IP/(IP+100); then aging +0.3/yr under 26, 0 at 26–29, −0.4/yr at 30–33, −0.6/yr at 34+; floored at 0. <strong>Salary<sub>t</sub></strong>: signed = SLR this year then AAV (CV ÷ TY); pre-arb = SLR flat; arbitration = SLR × 1.4<sup>t</sup> capped at market value. Shown beside (not instead of) the one-season Contract Δ; not folded into Overall (different units).</dd>
       </div>
       <div>
         <dt>Standings position</dt>
@@ -251,11 +259,11 @@
       </div>
       <div>
         <dt>Suggested AAV</dt>
-        <dd>From eligible comps (signed by default; up to 12). Prefer median $/WAR in the same scarcity group (SP, RP, C, SS, CF, IF, OF, DH) × the player’s WAR, with premiums for C/SS/CF. If fewer than 4 $/WAR rates, fall back to median SLR. Extreme salaries are dropped first.</dd>
+        <dd>From eligible comps (signed by default; up to 12). Prefer aggregate $/WAR (Σ salary ÷ Σ WAR) in the same scarcity group (SP, RP, C, SS, CF, IF, OF, DH) × the player’s WAR, with premiums for C/SS/CF. If fewer than 4 $/WAR rates, fall back to median SLR. Extreme salaries are dropped first.</dd>
       </div>
       <div>
         <dt>Suggested years</dt>
-        <dd>Median years left (YL) from that same eligible set, then age-adjusted (shorter if age ≥ 32, longer if age ≤ 25).</dd>
+        <dd>True median contract length of that eligible set — total term (TY, when CV is present) or years left (YL) as a fallback — then age-adjusted (shorter if age ≥ 32, longer if age ≤ 25).</dd>
       </div>
       <div>
         <dt>Compare from comps</dt>
@@ -308,11 +316,11 @@
 
   <section id="hidden-gems" class="panel glossary-section">
     <h2>Hidden Gems</h2>
-    <p class="glossary-lead">Under <strong>More → Hidden Gems</strong>. Flags overlooked players by category. All eligibility uses <strong>20–80 current ratings only</strong> — OVR, POT, and star-scale values are ignored.</p>
+    <p class="glossary-lead">Under <strong>More → Hidden Gems</strong>. Flags overlooked players by category. Eligibility uses <strong>20–80 current ratings only</strong>; OVR/POT are read only for the AAAA POT-headroom bonus.</p>
     <dl class="glossary-list">
       <div>
         <dt>AAAA Players</dt>
-        <dd>Confirmed <strong>non-majors</strong> only (<code>Lev</code> not MLB). Tool composite (bat: CON/POW/EYE; pit: STU/MOV/Control) falls in the <strong>p25–p75</strong> band of productive major leaguers in the <strong>same position group</strong> (SP, RP, C, IF, OF, DH — CL→RP; LF/CF/RF→OF; 1B/2B/3B/SS→IF), with sample floors (wRC+/ERA+ ≥ 100), and below that group’s p90.</dd>
+        <dd>Confirmed <strong>non-majors</strong> only (<code>Lev</code> not MLB). Tool composite (bat: CON/POW/EYE; pit: STU/MOV/Control) is <strong>at or above the p25</strong> of productive major leaguers in the <strong>same position group</strong> (SP, RP, C, IF, OF, DH — CL→RP; LF/CF/RF→OF; 1B/2B/3B/SS→IF), with sample floors (wRC+/ERA+ ≥ 100); ≥ p75 is flagged as a stronger match. Gem% adds an <strong>age-vs-level</strong> term (younger than the level’s typical age is a plus) and <strong>POT headroom</strong> = (POT − OVR) × scout-accuracy factor (Very High 1.0, High .85, Avg .7, Low .5) — the only place OVR/POT are read.</dd>
       </div>
       <div>
         <dt>Miscast Players</dt>
@@ -320,7 +328,7 @@
       </div>
       <div>
         <dt>Toolsy Gambles</dt>
-        <dd>Age ≤ 27 with <strong>1–2 tools ≥ 65</strong> and at least one tool in <strong>40–50</strong> (bat: CON/POW/EYE/SPE; pit: STU/MOV/CON). <strong>Minors only</strong> (same Lev rule as AAAA).</dd>
+        <dd>Age ≤ 24 with <strong>1–2 tools ≥ 65</strong> and at least one tool in <strong>40–50</strong> (bat: CON/POW/EYE/SPE; pit: STU/MOV/CON). <strong>Minors only</strong> (same Lev rule as AAAA).</dd>
       </div>
       <div>
         <dt>Starter Converts</dt>

@@ -1,6 +1,9 @@
-/** Hidden Gems finders — 20–80 current ratings only (no OVR/POT / star-scale in calcs). */
+/**
+ * Hidden Gems finders — eligibility uses 20–80 current ratings only. OVR/POT are read solely for the
+ * AAAA "POT headroom" bonus (shrunk by scout accuracy), never for eligibility.
+ */
 
-import { getAge, parseNumber } from "./player_analytics.js";
+import { getAge, parseNumber, STAR_TO_RATING_SCALE } from "./player_analytics.js";
 import { isMajorLeague } from "./league.js";
 import { teamListByAbbr } from "./team_list.js";
 import { primaryPos, salaryGroupKeyDetail } from "./team_salary.js";
@@ -14,7 +17,7 @@ export const HIDDEN_GEM_CATEGORIES = {
   aaaa: {
     key: "aaaa",
     name: "AAAA Players",
-    description: "Minors whose tools match productive majors at the same position group",
+    description: "Minors whose tools reach productive majors' p25+ at the same position group (p75+ = stronger)",
     color: "#4dabf7",
   },
   miscast: {
@@ -26,7 +29,7 @@ export const HIDDEN_GEM_CATEGORIES = {
   toolsy: {
     key: "toolsy",
     name: "Toolsy Gambles",
-    description: "1–2 elite tools (65+), other ratings mediocre, age ≤27 — minors only",
+    description: "1–2 elite tools (65+), other ratings mediocre, age ≤24 — minors only",
     color: "#ff6b6b",
   },
   sp_convert: {
@@ -117,6 +120,61 @@ function bandCenterFit(value, lo, hi) {
   return 55 + centered * 45;
 }
 
+export const TOOLSY_MAX_AGE = 24;
+
+/** Scout-accuracy → how much of (POT − current) we believe. Unknown → Average. */
+export const SCOUT_ACC_FACTOR = {
+  "very high": 1.0,
+  high: 0.85,
+  average: 0.7,
+  avg: 0.7,
+  low: 0.5,
+  "very low": 0.35,
+};
+
+export function scoutAccFactor(player) {
+  const k = String(player?.SctAcc ?? player?.["Scout Acc"] ?? "").trim().toLowerCase();
+  return SCOUT_ACC_FACTOR[k] ?? 0.7;
+}
+
+/** OVR/POT → 20–80 points: "4.5 Stars" → ×16; plain ≥10 numbers are already ratings. */
+function overallPoints(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s || s === "-" || s === "—") return null;
+  const n = parseFloat(s.replace(/,/g, ""));
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return /stars/i.test(s) || n <= 10 ? n * STAR_TO_RATING_SCALE : n;
+}
+
+/** POT_eff = cur + (POT − cur) × acc ; returns the believed headroom in rating points (≥ 0). */
+export function potHeadroom(player) {
+  const cur = overallPoints(player?.OVR);
+  const pot = overallPoints(player?.POT);
+  if (cur == null || pot == null) return 0;
+  return Math.max(0, (pot - cur) * scoutAccFactor(player));
+}
+
+/** Typical age at each minor-league level; younger than this for the level is a plus. */
+export function levelNormAge(lev) {
+  const s = String(lev ?? "").toLowerCase();
+  if (!s || s === "-" || s === "—") return null;
+  if (/triple|\baaa\b/.test(s)) return 25;
+  if (/double|\baa\b/.test(s)) return 23;
+  if (/high|advanced|\ba\+/.test(s)) return 22;
+  if (/low|short|class a|\ba\b|single/.test(s)) return 21;
+  if (/rookie|complex|dsl|fcl|acl/.test(s)) return 19;
+  return null;
+}
+
+/** +/- gem points: ~3 per year younger than level norm (capped ±12). */
+export function ageVsLevelTerm(player) {
+  const norm = levelNormAge(player?.Lev ?? player?.lev);
+  const age = getAge(player);
+  if (norm == null || age <= 0) return 0;
+  return Math.max(-12, Math.min(12, (norm - age) * 3));
+}
+
 function batterBatTools(player) {
   const con = gemRating(player.CON);
   const pow = gemRating(player.POW);
@@ -201,15 +259,19 @@ export function findAaaaPlayers(batters, pitchers) {
     if (!group) return;
     const band = bands[group];
     if (!band) return;
-    if (tools.avg < band.p25 || tools.avg > band.p75) return;
-    if (tools.avg >= band.p90) return;
-    const gemFit = bandCenterFit(tools.avg, band.p25, band.p75);
+    // Anything at or above the productive-ML p25 qualifies; ≥ p75 is flagged as the stronger match.
+    if (tools.avg < band.p25) return;
+    const strong = tools.avg >= band.p75;
+    const span = Math.max(1, band.p75 - band.p25);
+    const toolFit = 50 + 30 * Math.min(1, (tools.avg - band.p25) / span) + (strong ? 10 : 0);
+    const headroom = potHeadroom(player);
+    const gemFit = toolFit + ageVsLevelTerm(player) + Math.min(10, headroom * 0.4);
     results.push(
       baseRow(
         player,
         type,
         "aaaa",
-        `Tools ${tools.avg.toFixed(0)} · ${group} ML p25–p75 ${band.p25.toFixed(0)}–${band.p75.toFixed(0)}`,
+        `Tools ${tools.avg.toFixed(0)}${strong ? " (≥p75, strong)" : ""} · ${group} ML p25/p75 ${band.p25.toFixed(0)}/${band.p75.toFixed(0)}`,
         `Minors ${group} tools match productive ML ${group} (n=${band.n})`,
         "Could contribute if given a chance",
         gemFit,
@@ -279,14 +341,14 @@ export function findMiscastPlayers(batters) {
   return results;
 }
 
-/** Toolsy gambles — confirmed minors only (age ≤27). */
+/** Toolsy gambles — confirmed minors only (age ≤24). */
 export function findToolsyGambles(batters, pitchers) {
   const results = [];
 
   function check(player, type, tools, labels) {
     if (isMajorLeague(player) !== false) return;
     const age = getAge(player);
-    if (age <= 0 || age > 27) return;
+    if (age <= 0 || age > TOOLSY_MAX_AGE) return;
     if (tools.some((t) => t == null)) return;
     const elite = tools.filter((t) => t >= 65);
     const mediocre = tools.filter((t) => t >= 40 && t <= 50);

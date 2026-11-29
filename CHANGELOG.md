@@ -55,3 +55,12 @@ Not in 2.4.5; beyond or distinct from Portal where noted:
 - **Glossary** — score definitions with TOC / per-page jumps
 - **Hidden Gems** extras (page marked **under construction**): amended AAAA (minors matched by position group to productive majors), Starter Converts / Reliever Converts, Park Nerfed (majors only), **Gem%**
 - Web polish such as column filters (e.g. durability “Iron Man” / “Ironman” normalize)
+
+## Unreleased — valuation, trade & contract math
+
+- **Trade:** draft picks now live on the normalised 0–100 scale (R1P1 = 65 pts; was 65% of the raw max score). Position-importance factor is continuous across rounds 10→11 (0.5 → 0.1). Contract Δ WAR→points conversion fixed (points per WAR = 100 ÷ best WAR of that type). New **replacement-level adjustment** toggle (default on; `max(0, norm − repl)^1.35`, repl = p25 of MLB-rostered) with raw and adjusted totals both shown.
+- **$/WAR:** `vs_pool` no longer null for low-WAR players (overpaid 0.2-WAR players go negative); pool medians use a true median for even n.
+- **Surplus PV:** new multi-year discounted surplus (`hector/surplus.js`) — regressed projected WAR, aging curve, arb escalator, extension years; shown per player and side total on Trade, and for current / suggested deals on Contract. Discount rate configurable (default 8%).
+- **Contract:** suggested length uses total term (TY with CV) when present, YL fallback; $/WAR is aggregate Σsalary/ΣWAR; true median for even n.
+- **Hidden Gems:** AAAA keeps everything ≥ comp p25 (≥ p75 flagged stronger) with age-vs-level and scout-accuracy-shrunk POT headroom in Gem%; Toolsy age cap 27 → 24.
+- **Team Salary:** arbitration years project ×1.4/yr; `YL` of `-` with a salary still counts the current year.

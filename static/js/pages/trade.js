@@ -4,6 +4,8 @@ import {
   calculateMaxPlayerScores,
   calculateDraftPickValue,
   calculateTeamTotals,
+  calculateReplacementLevels,
+  warPointsPerWar,
   findPlayerByName,
   getMatchingPlayers,
   compareTrade,
@@ -14,6 +16,7 @@ import {
   formatMillions,
 } from "../hector/dollar_war.js";
 import { getWar, parseSalary } from "../hector/player_analytics.js";
+import { buildSurplusModel, formatSurplus } from "../hector/surplus.js";
 import { round2 } from "../hector/util.js";
 import {
   parkAdjustedDisplay,
@@ -32,6 +35,8 @@ function defaultTrade() {
     team_b_players: [],
     team_a_picks: [],
     team_b_picks: [],
+    use_replacement: true,
+    discount_rate: 0.08,
   };
 }
 
@@ -42,7 +47,26 @@ function getTrade() {
     delete t.give;
     delete t.get;
   }
+  // Pick values are stored in the saved state; recompute so old (raw-scale) values migrate
+  // to the normalised scale (R1P1 = 65, best player = 100).
+  for (const side of ["a", "b"]) {
+    t[`team_${side}_picks`] = (t[`team_${side}_picks`] || []).map((pk) => {
+      if (!pk || !(pk.round >= 1) || !(pk.position_in_standings >= 1)) return pk;
+      const fresh = calculateDraftPickValue(
+        pk.round,
+        pk.position_in_standings,
+        t.num_teams,
+        t.num_rounds,
+        draftPickBaseNormalised(),
+      );
+      return { ...fresh, key: pk.key };
+    });
+  }
   return t;
+}
+
+function draftPickBaseNormalised() {
+  return calculateMaxPlayerScores([], []).draft_pick_base_value;
 }
 
 function persistTrade(trade) {
@@ -54,7 +78,17 @@ function persistTrade(trade) {
 let trade = getTrade();
 const maxes = calculateMaxPlayerScores(shellState.pitchers, shellState.batters);
 const dwIndex = buildDollarWarIndex(shellState.pitchers, shellState.batters);
-const maxPlayer = Math.max(maxes.max_pitcher_score, maxes.max_batter_score) || 1;
+const replacement = calculateReplacementLevels(
+  shellState.pitchers,
+  shellState.batters,
+  maxes.max_pitcher_score,
+  maxes.max_batter_score,
+);
+// WAR → normalised score points (100 / best WAR of that type), same scale as player totals.
+const warPts = warPointsPerWar(shellState.pitchers, shellState.batters);
+let surplusModel = buildSurplusModel(shellState.pitchers, shellState.batters, dwIndex, {
+  rate: trade.discount_rate,
+});
 
 function dash(v) {
   const s = String(v ?? "").trim();
@@ -142,6 +176,7 @@ function playerRow(p, type) {
     fip,
     slr: formatSlrShort(p.SLR),
     dpw: formatDpw(ctx.dpw),
+    surplus: formatSurplus(surplusModel.value(p, type).pv),
     total: tradeTotal.toFixed(1),
     _player: { ...p, _type: type },
     _ctx: ctx,
@@ -190,6 +225,7 @@ function pickRow(pick) {
     fip: "—",
     slr: "—",
     dpw: "—",
+    surplus: "—",
     total: Number(pick.value ?? 0).toFixed(1),
   };
 }
@@ -212,20 +248,28 @@ function applyContractAdj(totals, players) {
   let adjSum = 0;
   let warSum = 0;
   let payrollM = 0;
+  let surplusPv = 0;
   for (const p of players) {
     const type = p._type || "batter";
     warSum += getWar(p, type) || 0;
     payrollM += parseSalary(p.SLR ?? 0) || 0;
     const ctx = dwIndex.context(p, type);
     if (ctx.vs_pool != null) contractDelta += ctx.vs_pool;
+    const sv = surplusModel.value(p, type);
+    if (sv.pv != null) surplusPv += sv.pv;
     if (ctx.vs_pool != null && ctx.median != null && ctx.median > 0) {
       const warEq = Math.max(-2, Math.min(2, ctx.vs_pool / ctx.median));
-      adjSum += warEq * (100 / maxPlayer);
+      // warEq is in WAR; convert to normalised score points with this type's points-per-WAR.
+      adjSum += warEq * (type === "pitcher" ? warPts.pitcher : warPts.batter);
     }
   }
   totals.war_sum = round2(warSum);
   totals.payroll_m = round2(payrollM);
   totals.contract_delta = round2(contractDelta);
+  totals.surplus_pv = round2(surplusPv);
+  totals.contract_adj = round2(adjSum);
+  totals.team_total_raw = round2(totals.team_total_raw + adjSum);
+  if (totals.team_total_adj != null) totals.team_total_adj = round2(totals.team_total_adj + adjSum);
   totals.team_total = round2(totals.team_total + adjSum);
   return totals;
 }
@@ -254,7 +298,7 @@ function renderSide(side) {
   const rows = sideRows(players, picks);
   const tbody = document.getElementById(`rows-${side}`);
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="20" class="muted">No players or picks</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="21" class="muted">No players or picks</td></tr>`;
   } else {
     tbody.innerHTML = rows
       .map((r) => {
@@ -280,6 +324,7 @@ function renderSide(side) {
         <td class="col-num">${r.era_raw}</td><td class="col-num">${r.hr9}</td>
         <td class="col-num">${r.era}</td><td class="col-num">${r.fip}</td>
         <td class="col-num">${r.slr}</td><td class="col-num">${r.dpw}</td>
+        <td class="col-num">${r.surplus}</td>
         <td class="col-num num-strong">${r.total}</td>
       </tr>`;
       })
@@ -290,10 +335,11 @@ function renderSide(side) {
     picks,
     maxes.max_pitcher_score,
     maxes.max_batter_score,
+    { replacement, useReplacement: trade.use_replacement !== false },
   );
   totals = applyContractAdj(totals, players);
   document.getElementById(`totals-${side}`).innerHTML =
-    `Curr ${totals.team_current} · Pot ${totals.team_potential} · Stats ${totals.stats_total} · WAR ${totals.war_sum} · Picks ${totals.draft_picks_value} · Contract Δ ${formatMillions(totals.contract_delta)} · <strong>Total ${totals.team_total}</strong>`;
+    `Curr ${totals.team_current} · Pot ${totals.team_potential} · Stats ${totals.stats_total} · WAR ${totals.war_sum} · Picks ${totals.draft_picks_value} · Contract Δ ${formatMillions(totals.contract_delta)} · Surplus PV ${formatSurplus(totals.surplus_pv)} · Raw ${totals.team_total_raw}${totals.team_total_adj != null ? ` · Repl-adj ${totals.team_total_adj}` : ""} · <strong>Total ${totals.team_total}${totals.use_replacement ? " (repl-adj)" : " (raw)"}</strong>`;
   return totals;
 }
 
@@ -312,7 +358,10 @@ function renderCmpSides(totalsA, totalsB) {
         <dt>Payroll</dt><dd>${formatMillions(t.payroll_m)}</dd>
         <dt>Picks</dt><dd>${t.draft_picks_value}</dd>
         <dt>Contract Δ</dt><dd>${formatMillions(t.contract_delta)}</dd>
-        <dt>Overall</dt><dd><strong>${t.team_total}</strong></dd>
+        <dt>Surplus PV (${(surplusModel.config.rate * 100).toFixed(1)}%)</dt><dd>${formatSurplus(t.surplus_pv)}</dd>
+        <dt>Total (raw)</dt><dd>${t.team_total_raw}</dd>
+        <dt>Total (repl-adj)</dt><dd>${t.team_total_adj ?? "—"}</dd>
+        <dt>Overall${t.use_replacement ? " (repl-adj)" : " (raw)"}</dt><dd><strong>${t.team_total}</strong></dd>
       </dl>
     </div>`;
   }
@@ -325,7 +374,11 @@ function renderAll() {
   document.getElementById("num-teams").value = trade.num_teams;
   document.getElementById("num-rounds").value = trade.num_rounds;
   document.getElementById("pick-base").textContent =
-    `R1P1 base ≈ ${maxes.draft_pick_base_value.toFixed(2)} (65% of max player)`;
+    `R1P1 base = ${maxes.draft_pick_base_value.toFixed(0)} normalised pts (best player = 100)`;
+  const dr = document.getElementById("discount-rate");
+  if (dr) dr.value = +(surplusModel.config.rate * 100).toFixed(2);
+  const rt = document.getElementById("replacement-toggle");
+  if (rt) rt.checked = trade.use_replacement !== false;
   document.querySelectorAll("[data-add-pick] input[name=round_num]").forEach((el) => {
     el.max = trade.num_rounds;
   });
@@ -343,6 +396,7 @@ function renderAll() {
     <div>WAR: <span class="winner">${favorLabel(cmp.war_winner)}</span> (Δ ${cmp.war_diff})</div>
     <div>Picks: <span class="winner">${favorLabel(cmp.picks_winner)}</span> (Δ ${cmp.picks_diff})</div>
     <div>Contract Δ: <span class="winner">${favorLabel(cmp.contract_winner)}</span> (Δ ${formatMillions(cmp.contract_diff)})</div>
+    <div>Surplus PV: <span class="winner">${favorLabel(cmp.surplus_winner)}</span> (Δ ${formatMillions(cmp.surplus_diff)})</div>
     <div class="overall">Overall: <span class="winner">${favorLabel(cmp.overall_winner)}</span> (Δ ${cmp.total_diff})</div>`;
   persistTrade(trade);
 }
@@ -393,6 +447,13 @@ document.getElementById("settings-form").addEventListener("submit", (e) => {
   e.preventDefault();
   trade.num_teams = Number(document.getElementById("num-teams").value) || 28;
   trade.num_rounds = Number(document.getElementById("num-rounds").value) || 20;
+  const drPct = Number(document.getElementById("discount-rate").value);
+  if (Number.isFinite(drPct) && drPct >= 0 && drPct < 100) {
+    trade.discount_rate = drPct / 100;
+    surplusModel = buildSurplusModel(shellState.pitchers, shellState.batters, dwIndex, {
+      rate: trade.discount_rate,
+    });
+  }
   renderAll();
 });
 
@@ -443,6 +504,11 @@ document.body.addEventListener("click", (e) => {
     (p) => `${p._type}:${p.ID || p.Name}` !== key,
   );
   trade[`team_${side}_picks`] = trade[`team_${side}_picks`].filter((p) => p.key !== key);
+  renderAll();
+});
+
+document.getElementById("replacement-toggle")?.addEventListener("change", (e) => {
+  trade.use_replacement = !!e.target.checked;
   renderAll();
 });
 
