@@ -39,6 +39,7 @@
           <label class="tip" data-tip="FIP- is lower-is-better (100 = league average). Band is ±% around the selected pitcher’s FIP-.">FIP- ±% <input type="number" step="0.1" id="fip-percent" value="10" /></label>
           <label>WAR ± (pit) <input type="number" step="0.1" id="war-pitcher" value="1" /></label>
           <label>rWAR ± <input type="number" step="0.1" id="rwar-range" value="1" /></label>
+          <label class="tip" data-tip="Discount rate r for the multi-year Surplus PV line (default 8).">Discount % <input type="number" step="0.5" min="0" max="50" id="discount-rate" value="8" /></label>
           <label class="checkbox-label tip" data-tip="When off (default), pre-arb and arbitration players are hidden from comps and excluded from the suggested AAV. Turn on to include them — updates live.">
             <input type="checkbox" id="include-prefa" />
             Include pre-arb / arb comps
@@ -50,6 +51,7 @@
       <h3 id="selected-title"></h3>
       <p class="muted" id="selected-meta"></p>
       <p class="suggestion" id="suggestion"></p>
+      <p class="muted" id="surplus-line"></p>
       <div class="contract-compare-bar" id="contract-compare-bar" hidden>
         <p class="muted tip-note">Select 1–2 comps below, then compare with the estimated player.</p>
         <button type="button" class="btn btn-accent" id="contract-compare-btn" disabled>Compare selected</button>
@@ -62,7 +64,7 @@
       </table>
     </div>
   </main>
-  <script type="module" src="static/js/pages/contract.js?v=6"></script>
+  <script type="module" src="static/js/pages/contract.js?v=7"></script>
   <script src="static/js/tooltips.js"></script>
   <script src="static/js/app.js"></script>
   <script type="module">

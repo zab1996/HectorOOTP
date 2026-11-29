@@ -1,5 +1,10 @@
-import { round2 } from "./util.js";
-import { DEFAULT_PITCHER_WEIGHTS } from "./weights.js";
+import { round2, ipToDecimal } from "./util.js";
+import {
+  DEFAULT_PITCHER_WEIGHTS,
+  pitcherWeightsWithDefaults,
+  potentialGapFactor,
+  effectivePotential,
+} from "./weights.js";
 import {
   parseStatValue,
   PITCHER_STAT_WEIGHTS,
@@ -26,7 +31,7 @@ export function calculatePitcherStatScore(player, statWeightsModule = null) {
   const ip =
     ipRaw == null || String(ipRaw).trim() === "" || String(ipRaw).trim() === "-"
       ? 0
-      : parseStatValue(ipRaw);
+      : ipToDecimal(ipRaw);
   if (ip < minIp) return [null, false];
 
   const primaryKeys = ["WAR (Pitcher)", "ERA+", "rWAR"];
@@ -36,7 +41,11 @@ export function calculatePitcherStatScore(player, statWeightsModule = null) {
   });
   if (!hasPrimary) return [null, false];
 
-  const rateScale = pitcherRateReliability(ip, pos, cfg.sample_reliability);
+  const rel = cfg.sample_reliability || {};
+  const regress = (rel.regression ?? 1) !== 0;
+  const kReg = pos === "SP" ? (rel.regression_k_ip_sp ?? 60) : (rel.regression_k_ip_rp ?? 25);
+  // Regression to the league mean: weight on the observed value is n/(n+k)
+  const sampleShare = regress ? ip / (ip + kReg) : pitcherRateReliability(ip, pos, rel);
   let statScore = 0.0;
 
   for (const [statName, config] of Object.entries(statWeights)) {
@@ -60,6 +69,7 @@ export function calculatePitcherStatScore(player, statWeightsModule = null) {
     const scaleFactor = config.scale_factor ?? 1.0;
     rawValue *= scaleFactor;
 
+    const sensitive = !!config.sample_sensitive;
     let contrib;
     if (statName in normalization) {
       const norm = normalization[statName];
@@ -68,18 +78,27 @@ export function calculatePitcherStatScore(player, statWeightsModule = null) {
       const scaleTo = norm.scale_to ?? 100;
       const span = maxVal - minVal;
       if (!(span > 0)) continue;
-      const clamped = Math.max(minVal, Math.min(maxVal, rawValue));
-      const normalized =
-        config.higher_is_better === false
-          ? ((maxVal - clamped) / span) * scaleTo
-          : ((clamped - minVal) / span) * scaleTo;
+      const toNorm = (v) => {
+        const c = Math.max(minVal, Math.min(maxVal, v));
+        return config.higher_is_better === false
+          ? ((maxVal - c) / span) * scaleTo
+          : ((c - minVal) / span) * scaleTo;
+      };
+      let normalized = toNorm(rawValue);
+      if (sensitive && regress) {
+        const mean = toNorm((config.baseline ?? 0) * scaleFactor);
+        normalized = mean + (normalized - mean) * sampleShare;
+      }
       contrib = normalized * weight;
+    } else if (sensitive && regress) {
+      const base = (config.baseline ?? 0) * scaleFactor;
+      contrib = (base + (rawValue - base) * sampleShare) * weight;
     } else {
       contrib = rawValue * weight;
     }
 
-    // Rate stats scale with IP so short hot streaks don't dominate
-    if (config.sample_sensitive) contrib *= rateScale;
+    // Legacy mode: rate stats scale toward 0 with IP
+    if (sensitive && !regress) contrib *= sampleShare;
 
     statScore += contrib;
   }
@@ -130,6 +149,9 @@ export function calculateScore(player, sectionWeights, useStats = false, statWei
     return match ? parseFloat(match[0]) : 0;
   }
 
+  sectionWeights = pitcherWeightsWithDefaults(sectionWeights);
+  const potGap = potentialGapFactor(player, sectionWeights.potential_model);
+  const role = sectionWeights.role || {};
   const meta = sectionWeights.meta || {};
   const metaCore = meta.core_attributes ?? 1.0;
   const metaCorePotential = meta.core_potentials ?? 1.0;
@@ -153,7 +175,8 @@ export function calculateScore(player, sectionWeights, useStats = false, statWei
       const key = pitchKeyMapPotential[header];
       const weightKey = key.toLowerCase().replace(/ /g, "_");
       const weight = sectionWeights.pitch_arsenal_potential?.[weightKey] ?? 0;
-      totalPitchPotential += val * weight * metaPitchPotential;
+      const curVal = parseValue(player[header.slice(0, -1)]);
+      totalPitchPotential += effectivePotential(curVal, val, potGap) * weight * metaPitchPotential;
       if (val > 0) pitchPotentialValues.push(val);
     } else {
       const headerToWeight = {
@@ -172,7 +195,9 @@ export function calculateScore(player, sectionWeights, useStats = false, statWei
         ) {
           const weightKeyNorm = weightKey.toLowerCase().replace(/ /g, "_");
           const weight = sectionWeights.core_potentials?.[weightKeyNorm] ?? 0;
-          totalCorePotential += val * weight * metaCorePotential;
+          const curHeader = header.replace(/ P$/, "");
+          const effVal = effectivePotential(parseValue(player[curHeader]), val, potGap);
+          totalCorePotential += effVal * weight * metaCorePotential;
         } else {
           const weight = sectionWeights.other_attributes?.[weightKey] ?? 0;
           totalOther += val * weight * metaOther;
@@ -208,11 +233,25 @@ export function calculateScore(player, sectionWeights, useStats = false, statWei
     potentialPenalties += pen.no_pitch_potential_50_plus ?? 0;
   }
 
-  const currPenScaled = currentPenalties * metaPenalties;
-  const potPenScaled = potentialPenalties * metaPenalties;
+  // Penalties are authored as small numbers; penalty_scale maps them onto the ~100-point Total scale
+  const penScale = role.penalty_scale ?? 1;
+  const currPenScaled = currentPenalties * metaPenalties * penScale;
+  const potPenScaled = potentialPenalties * metaPenalties * penScale;
   totalOther += currPenScaled;
   const totalPotential = totalPitchPotential + totalCorePotential + potPenScaled;
   let totalScore = totalCore + totalPotential + totalPitchArsenal + totalOther;
+
+  // Role value: RP/CL throw far fewer innings than SP, so ratings Total is discounted by role.
+  // Low-stamina SPs slide toward a reliever workload.
+  let roleFactor = pos === "SP" ? (role.sp_multiplier ?? 1) : pos === "CL" ? (role.cl_multiplier ?? 1) : (role.rp_multiplier ?? 1);
+  if (pos === "SP") {
+    const stm = parseFloat(player.STM);
+    const thr = role.sp_stamina_threshold ?? 40;
+    if (Number.isFinite(stm) && stm < thr && thr > 20) {
+      roleFactor *= 1 - (role.sp_stamina_max_discount ?? 0) * Math.min(1, (thr - stm) / (thr - 20));
+    }
+  }
+  totalScore *= roleFactor;
 
   let statScore = null;
   let usedStats = false;
@@ -230,7 +269,8 @@ export function calculateScore(player, sectionWeights, useStats = false, statWei
     pitches_potential: round2(totalPitchPotential),
     core_potential: round2(totalCorePotential),
     pot_penalties: round2(potPenScaled),
-    curr_total: round2(totalCore + totalPitchArsenal + totalOther),
+    curr_total: round2((totalCore + totalPitchArsenal + totalOther) * roleFactor),
+    role_factor: round2(roleFactor),
   };
   if (useStats) {
     result.stat_score = statScore;

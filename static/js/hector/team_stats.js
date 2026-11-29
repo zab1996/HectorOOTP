@@ -3,6 +3,7 @@
  * Does NOT change Pitchers/Batters player scoring (stat_weights.js).
  */
 import { round2 } from "./util.js";
+import { ipToDecimal } from "./util.js";
 import {
   parseStatValue,
   hasStatCell,
@@ -78,7 +79,7 @@ export function teamPitcherStatScore(player) {
   const ip =
     ipRaw == null || String(ipRaw).trim() === "" || String(ipRaw).trim() === "-"
       ? 0
-      : parseStatValue(ipRaw);
+      : ipToDecimal(ipRaw); // "45.2" = 45⅔ innings
 
   const primaryKeys = ["WAR (Pitcher)", "ERA+", "rWAR"];
   const hasPrimary = primaryKeys.some((k) => {

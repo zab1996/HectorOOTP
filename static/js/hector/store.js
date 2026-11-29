@@ -9,6 +9,7 @@ import {
   deepClone,
 } from "./index.js";
 import { mergePitcherStatWeights, mergeBatterStatWeights } from "./stat_weights.js";
+import { mergePitcherWeights, mergeBatterWeights } from "./weights.js";
 import { idbGet, idbSet } from "./idb.js";
 
 const KEY = "hector_v1";
@@ -144,6 +145,9 @@ function readMetaFromLocalStorage() {
     if (!raw) return defaults();
     const data = JSON.parse(raw);
     const state = { ...defaults(), ...data };
+    // Fill knobs added since the tree was saved (role, potential_model, position, …)
+    state.pitcherWeights = mergePitcherWeights(data.pitcherWeights);
+    state.batterWeights = mergeBatterWeights(data.batterWeights);
     state.pitcherStatWeights = mergePitcherStatWeights(data.pitcherStatWeights);
     state.batterStatWeights = mergeBatterStatWeights(data.batterStatWeights);
     if (!Array.isArray(state.pitchers)) state.pitchers = [];

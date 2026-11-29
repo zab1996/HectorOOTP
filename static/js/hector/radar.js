@@ -45,18 +45,38 @@ export function primaryBatterPos(player) {
   return raw.split(/[/,\s]+/).filter(Boolean)[0] || "";
 }
 
-/** Position-relevant defense grades averaged into one DEF axis. */
+/**
+ * Position-specific defense tool weights (renormalized over the tools present).
+ * Catchers: ability/framing dominate, arm secondary. SS/2B/CF are range-heavy;
+ * 1B barely depends on arm or range.
+ */
+export const DEF_POSITION_WEIGHTS = {
+  C: { "C ABI": 0.4, "C FRM": 0.4, "C ARM": 0.2 },
+  SS: { "IF RNG": 0.45, "IF ARM": 0.3, "IF ERR": 0.25 },
+  "2B": { "IF RNG": 0.5, "IF ERR": 0.25, "IF ARM": 0.25 },
+  "3B": { "IF ARM": 0.4, "IF RNG": 0.35, "IF ERR": 0.25 },
+  "1B": { "IF ERR": 0.5, "IF RNG": 0.4, "IF ARM": 0.1 },
+  CF: { "OF RNG": 0.55, "OF ARM": 0.25, "OF ERR": 0.2 },
+  LF: { "OF RNG": 0.45, "OF ERR": 0.3, "OF ARM": 0.25 },
+  RF: { "OF RNG": 0.4, "OF ARM": 0.4, "OF ERR": 0.2 },
+};
+
+/** Position-weighted defense grade for one DEF axis (DH / no tools → null). */
 export function batterDefenseGrade(player) {
   const pos = primaryBatterPos(player);
-  let keys = null;
-  if (pos === "C") keys = ["C ABI", "C ARM", "C FRM"];
-  else if (["LF", "CF", "RF"].includes(pos)) keys = ["OF RNG", "OF ERR", "OF ARM"];
-  else if (["1B", "2B", "3B", "SS"].includes(pos)) keys = ["IF RNG", "IF ERR", "IF ARM"];
-  else return null;
+  const weights = DEF_POSITION_WEIGHTS[pos];
+  if (!weights) return null;
 
-  const grades = keys.map((k) => parseGrade(player[k])).filter((n) => n != null);
-  if (!grades.length) return null;
-  const avg = Math.round(grades.reduce((a, b) => a + b, 0) / grades.length);
+  let num = 0;
+  let den = 0;
+  for (const [k, w] of Object.entries(weights)) {
+    const g = parseGrade(player[k]);
+    if (g == null) continue;
+    num += g * w;
+    den += w;
+  }
+  if (!(den > 0)) return null;
+  const avg = Math.round(num / den);
   return { label: "DEF", cur: avg, pot: avg };
 }
 
@@ -97,11 +117,11 @@ export const RADAR_LABEL_TIPS = {
   POW: "Power (home run power)",
   EYE: "Eye / plate discipline",
   AvK: "Avoid K's (contact vs strikeouts)",
-  DEF: "Defense — average of position tools (C: ability/arm/framing; IF: range/error/arm; OF: range/error/arm)",
+  DEF: "Defense — position-weighted tools (C: ability/framing 40% each, arm 20%; SS/2B/CF range-heavy; 1B mostly error/range)",
   STU: "Stuff",
   MOV: "Movement",
   STM: "Stamina",
-  ARS: "Arsenal — average of all pitch grades (FB, SL, CH, …)",
+  ARS: "Arsenal — average of the pitcher's best 3 pitch grades (show-me pitches don't drag it down)",
   HLD: "Hold runners",
   SPE: "Speed",
   STE: "Stealing ability",
@@ -112,7 +132,15 @@ export function radarLabelTip(label) {
   return RADAR_LABEL_TIPS[label] || label;
 }
 
-/** Average of all non-blank pitch grades (current & potential). */
+/** Number of best pitches averaged into the ARS axis. */
+export const ARSENAL_TOP_N = 3;
+
+function meanTop(values, n) {
+  const top = [...values].sort((a, b) => b - a).slice(0, n);
+  return Math.round(top.reduce((a, b) => a + b, 0) / top.length);
+}
+
+/** Mean of the top-3 pitch grades (current & potential ranked independently). */
 export function pitcherArsenalGrade(player) {
   const curs = [];
   const pots = [];
@@ -125,8 +153,8 @@ export function pitcherArsenalGrade(player) {
   if (!curs.length) return null;
   return {
     label: "ARS",
-    cur: Math.round(curs.reduce((a, b) => a + b, 0) / curs.length),
-    pot: Math.round(pots.reduce((a, b) => a + b, 0) / pots.length),
+    cur: meanTop(curs, ARSENAL_TOP_N),
+    pot: meanTop(pots, ARSENAL_TOP_N),
   };
 }
 
@@ -140,7 +168,7 @@ export function batterRadarAxes(player) {
   return axes;
 }
 
-/** Stuff / Movement / Control / Stamina / Arsenal (avg of pitches). */
+/** Stuff / Movement / Control / Stamina / Arsenal (mean of top-3 pitches). */
 export function pitcherRadarAxes(player) {
   const core = PITCHER_CORE.map(([c, p, label]) => {
     const pair = gradePair(player, c, p);
@@ -324,7 +352,7 @@ export function profileRadarHtml(player, playerType) {
     playerType === "batter" ? batterRadarAxes(player) : pitcherRadarAxes(player);
   const svg = radarSvg(axes);
   if (!svg) return "";
-  return `<div class="player-card-radar tip" data-tip="20–80 scale. Current (green) vs potential (purple). Hover axis labels for definitions. Pitchers: ARS is average of pitch grades.">
+  return `<div class="player-card-radar tip" data-tip="20–80 scale. Current (green) vs potential (purple). Hover axis labels for definitions. Pitchers: ARS is the average of the best 3 pitch grades.">
     ${svg}
     <span class="chart-legend player-card-radar-legend">
       <span class="chart-legend-cur">Current</span>

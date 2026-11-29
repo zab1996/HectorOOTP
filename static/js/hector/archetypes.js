@@ -2,6 +2,7 @@ import {
   parseNumber, parseSalary, parseYearsLeft, parseStarRating,
   getAge, getWar, isStarScale, normalizeRating,
 } from "./player_analytics.js";
+import { ipToDecimalOrNull } from "./util.js";
 
 export const ARCHETYPES = {"speed_defense":{"icon":"🏃","name":"Speed & Defense","description":"High speed, elite defense, contact-oriented","color":"#4dabf7","player_types":["batter"]},"mashers":{"icon":"💪","name":"Mashers","description":"High power, high ISO, accept higher K%","color":"#ff6b6b","player_types":["batter"]},"moneyball":{"icon":"👁️","name":"Moneyball (OBP Focus)","description":"High eye, high BB%, value OBP over AVG","color":"#51cf66","player_types":["batter"]},"youth_movement":{"icon":"🌱","name":"Youth Movement","description":"Age ≤25, high potential, cheap contracts","color":"#9775fa","player_types":["batter","pitcher"]},"win_now":{"icon":"🏆","name":"Win Now","description":"High OVR, proven production, prime years","color":"#ffd43b","player_types":["batter","pitcher"]},"budget_build":{"icon":"💰","name":"Budget Build","description":"High WAR/$, cheap contracts, good value","color":"#ff922b","player_types":["batter","pitcher"]},"balanced":{"icon":"⚖️","name":"Balanced","description":"No glaring weaknesses, all ratings ≥45","color":"#ced4da","player_types":["batter","pitcher"]},"chaos_ball":{"icon":"🎲","name":"Chaos Ball","description":"High variance boom-or-bust, high K% + high ISO","color":"#e64980","player_types":["batter"]},"small_ball":{"icon":"⚾","name":"Small Ball","description":"Contact, bunting, manufacturing runs","color":"#74c0fc","player_types":["batter"]},"ace_hunter":{"icon":"🎯","name":"Ace Hunter","description":"Build around elite SP (OVR 70+), budget elsewhere","color":"#da77f2","player_types":["pitcher"]},"bullpen_first":{"icon":"🔥","name":"Bullpen-First","description":"Elite relievers over rotation","color":"#ffa94d","player_types":["pitcher"]},"platoon_army":{"icon":"🔄","name":"Platoon Army","description":"Maximize L/R platoon advantages","color":"#63e6be","player_types":["batter"]},"launch_angle":{"icon":"🚀","name":"Launch Angle Era","description":"Three true outcomes - HR, BB, K","color":"#f06595","player_types":["batter"]},"defense_wins":{"icon":"🛡️","name":"Defense Wins","description":"Elite defense priority, accept weaker bats","color":"#748ffc","player_types":["batter"]},"prospect_pipeline":{"icon":"🌾","name":"Prospect Pipeline","description":"Perpetual rebuild, age ≤24, high potential","color":"#8ce99a","player_types":["batter","pitcher"]},"veteran_presence":{"icon":"👨‍🦳","name":"Veteran Presence","description":"Age 30+, proven track record, high OVR","color":"#ffe066","player_types":["batter","pitcher"]},"innings_eaters":{"icon":"🍽️","name":"Innings Eaters","description":"High stamina, durable pitchers","color":"#a9e34b","player_types":["pitcher"]}};
 
@@ -23,13 +24,17 @@ export function getFitLabel(score) {
 
 /**
  * Linear interpolate score across knots [[x, y], ...] (x ascending).
- * Below first knot: soft ramp from 0; above last: clamp to last y.
+ * Above last knot: clamp to last y.
+ * Below first knot: ascending lists ramp up from 0 (a weak value earns nothing);
+ * descending lists (last y < first y, e.g. age / K% / salary where lower is better)
+ * clamp to the first y instead — otherwise the *best* values would be zeroed.
  */
 export function smoothScore(value, knots) {
   const v = Number(value);
   if (!Number.isFinite(v) || !knots?.length) return 0;
   const [x0, y0] = knots[0];
   if (v <= x0) {
+    if (knots.length > 1 && knots[knots.length - 1][1] < y0) return y0;
     const span = knots.length > 1 ? Math.max(Math.abs(knots[1][0] - x0) * 0.5, 1e-9) : 1;
     const xZ = x0 - span;
     if (v <= xZ) return 0;
@@ -45,6 +50,62 @@ export function smoothScore(value, knots) {
   }
   return knots[knots.length - 1][1];
 }
+
+/**
+ * Production-rate inputs are shrunk toward a league baseline by sample size:
+ * x_adj = base + (x - base) * n / (n + k)   (PA for batters, IP for pitchers).
+ * Counting stats (HR, WAR) are not regressed — they already scale with playing time.
+ */
+export const ARCHETYPE_REGRESSION = {
+  paK: 200,
+  ipK: 60,
+  paPerGame: 3.7,
+  base: { ISO: 0.15, SLG: 0.41, OBP: 0.32, wOBA: 0.32, BBpct: 8.5, Kpct: 21, wRC: 100, ERAplus: 100 },
+};
+
+export function regressToBase(x, base, n, k) {
+  if (!Number.isFinite(x)) return x;
+  if (n == null || !Number.isFinite(n) || !(k > 0)) return x;
+  const w = Math.max(0, n) / (Math.max(0, n) + k);
+  return base + (x - base) * w;
+}
+
+function blankCell(v) {
+  const t = String(v ?? "").trim();
+  return t === "" || t === "-" || t === "—";
+}
+
+/** Numeric stat, NaN when the cell is blank/missing (smoothScore(NaN) → 0). */
+function statNum(v) {
+  return blankCell(v) ? NaN : parseNumber(v);
+}
+
+function firstStat(player, keys) {
+  for (const k of keys) if (!blankCell(player[k])) return parseNumber(player[k]);
+  return NaN;
+}
+
+/** Plate appearances, else games × 3.7, else null (unknown → no regression). */
+function batterSample(player) {
+  if (!blankCell(player.PA)) return parseNumber(player.PA);
+  const g = player["G (Batter)"] ?? player.G;
+  if (!blankCell(g)) return parseNumber(g) * ARCHETYPE_REGRESSION.paPerGame;
+  return null;
+}
+
+function pitcherSample(player) {
+  return ipToDecimalOrNull(player.IP);
+}
+
+function batterRate(player, keys, base) {
+  return regressToBase(firstStat(player, keys), base, batterSample(player), ARCHETYPE_REGRESSION.paK);
+}
+
+function pitcherRate(player, keys, base) {
+  return regressToBase(firstStat(player, keys), base, pitcherSample(player), ARCHETYPE_REGRESSION.ipK);
+}
+
+const RB = ARCHETYPE_REGRESSION.base;
 
 function fitTotal(score, max = 100) {
   return Math.min(max, Math.round(score));
@@ -92,8 +153,8 @@ export function calculateMashersFit(player) {
   let score = 0;
   const pos = player.POS ?? "";
   score += smoothScore(parseNumber(player.POW ?? 0), [[50, 15], [60, 28], [70, 35]]);
-  score += smoothScore(parseNumber(player.ISO ?? 0), [[0.15, 6], [0.18, 12], [0.2, 16], [0.25, 20]]);
-  score += smoothScore(parseNumber(player.SLG ?? 0), [[0.45, 8], [0.5, 12], [0.55, 15]]);
+  score += smoothScore(batterRate(player, ["ISO"], RB.ISO), [[0.15, 6], [0.18, 12], [0.2, 16], [0.25, 20]]);
+  score += smoothScore(batterRate(player, ["SLG"], RB.SLG), [[0.45, 8], [0.5, 12], [0.55, 15]]);
   if (hasPos(pos, ["1B", "3B", "LF", "RF", "DH"])) score += 15;
   else if (hasPos(pos, ["C", "2B"])) score += 8;
   score += smoothScore(parseNumber(player.GAP ?? 0), [[50, 10], [60, 15]]);
@@ -103,17 +164,17 @@ export function calculateMashersFit(player) {
 export function calculateMoneyballFit(player) {
   let score = 0;
   score += smoothScore(parseNumber(player.EYE ?? 0), [[50, 8], [55, 15], [60, 20], [70, 25]]);
-  score += smoothScore(parseNumber(player["BB% (Batter)"] ?? player["BB%"] ?? 0), [[8, 8], [10, 15], [12, 20], [15, 25]]);
-  score += smoothScore(parseNumber(player.OBP ?? 0), [[0.33, 10], [0.35, 15], [0.37, 20], [0.4, 25]]);
-  score += smoothScore(parseNumber(player.wOBA ?? 0), [[0.32, 10], [0.34, 15], [0.37, 20], [0.4, 25]]);
+  score += smoothScore(batterRate(player, ["BB% (Batter)", "BB%"], RB.BBpct), [[8, 8], [10, 15], [12, 20], [15, 25]]);
+  score += smoothScore(batterRate(player, ["OBP"], RB.OBP), [[0.33, 10], [0.35, 15], [0.37, 20], [0.4, 25]]);
+  score += smoothScore(batterRate(player, ["wOBA"], RB.wOBA), [[0.32, 10], [0.34, 15], [0.37, 20], [0.4, 25]]);
   return fitTotal(score);
 }
 
 export function calculateYouthMovementFit(player, playerType = "batter") {
   const age = getAge(player);
-  if (age > 27) return 0;
+  if (age <= 0 || age > 27) return 0;
   let score = 0;
-  score += smoothScore(age, [[20, 30], [22, 30], [24, 25], [25, 20], [26, 10], [27.5, 0]]);
+  score += smoothScore(age, [[16, 30], [20, 30], [22, 30], [24, 25], [25, 20], [26, 10], [27.5, 0]]);
 
   const pot = parseStarRating(player.POT ?? "0");
   const ovr = parseStarRating(player.OVR ?? "0");
@@ -147,10 +208,10 @@ export function calculateWinNowFit(player, playerType = "batter") {
   }
 
   if (playerType === "batter") {
-    score += smoothScore(parseNumber(player["wRC+"] ?? 0), [[100, 6], [110, 12], [120, 20], [140, 25]]);
+    score += smoothScore(batterRate(player, ["wRC+"], RB.wRC), [[100, 6], [110, 12], [120, 20], [140, 25]]);
     score += smoothScore(parseNumber(player["WAR (Batter)"] ?? player.WAR ?? 0), [[2, 6], [3, 12], [4, 16], [5, 20]]);
   } else {
-    score += smoothScore(parseNumber(player["ERA+"] ?? 0), [[100, 6], [110, 12], [120, 20], [140, 25]]);
+    score += smoothScore(pitcherRate(player, ["ERA+"], RB.ERAplus), [[100, 6], [110, 12], [120, 20], [140, 25]]);
     score += smoothScore(parseNumber(player["WAR (Pitcher)"] ?? player.WAR ?? 0), [[1, 6], [2, 12], [3, 16], [4, 20]]);
   }
   return fitTotal(score);
@@ -216,8 +277,8 @@ export function calculateBalancedFit(player, playerType = "batter") {
 export function calculateChaosBallFit(player) {
   let score = 0;
   score += smoothScore(parseNumber(player.POW ?? 0), [[50, 15], [60, 25], [70, 30]]);
-  score += smoothScore(parseNumber(player.ISO ?? 0), [[0.15, 8], [0.18, 15], [0.2, 20], [0.25, 25]]);
-  score += smoothScore(parseNumber(player["K%"] ?? 0), [[20, 10], [25, 15], [30, 20]]);
+  score += smoothScore(batterRate(player, ["ISO"], RB.ISO), [[0.15, 8], [0.18, 15], [0.2, 20], [0.25, 25]]);
+  score += smoothScore(batterRate(player, ["SO% (Batter)"], RB.Kpct), [[20, 10], [25, 15], [30, 20]]);
   score += smoothScore(parseNumber(player.CON ?? 0), [[30, 15], [40, 15], [50, 10], [55, 5], [60, 0]]);
   score += smoothScore(parseNumber(player.HR ?? 0), [[15, 3], [25, 7], [35, 10]]);
   return fitTotal(score);
@@ -228,7 +289,7 @@ export function calculateSmallBallFit(player) {
   score += smoothScore(parseNumber(player.CON ?? 0), [[50, 10], [55, 18], [60, 25], [70, 30]]);
   score += smoothScore(parseNumber(player.SPE ?? 0), [[45, 8], [55, 15], [65, 20]]);
   score += smoothScore(parseNumber(player.STE ?? 0), [[45, 8], [55, 15], [65, 20]]);
-  score += smoothScore(parseNumber(player["K%"] ?? 0), [[10, 15], [15, 12], [20, 8], [25, 4], [30, 0]]);
+  score += smoothScore(batterRate(player, ["SO% (Batter)"], RB.Kpct), [[10, 15], [15, 12], [20, 8], [25, 4], [30, 0]]);
   const bun = parseNumber(player.BUN ?? 0);
   if (bun > 0) score += smoothScore(bun, [[40, 8], [50, 12], [60, 15]]);
   else if (parseNumber(player.CON ?? 0) >= 55 && parseNumber(player.SPE ?? 0) >= 50) score += 6;
@@ -300,7 +361,7 @@ export function calculateLaunchAngleFit(player) {
   score += smoothScore(parseNumber(player.POW ?? 0), [[50, 10], [55, 18], [60, 28], [70, 35]]);
   score += smoothScore(parseNumber(player.EYE ?? 0), [[45, 8], [50, 16], [55, 24], [65, 30]]);
   score += smoothScore(parseNumber(player.HR ?? 0), [[15, 5], [20, 10], [30, 16], [40, 20]]);
-  score += smoothScore(parseNumber(player["BB% (Batter)"] ?? player["BB%"] ?? 0), [[8, 4], [10, 8], [12, 12], [15, 15]]);
+  score += smoothScore(batterRate(player, ["BB% (Batter)", "BB%"], RB.BBpct), [[8, 4], [10, 8], [12, 12], [15, 15]]);
   return fitTotal(score);
 }
 
@@ -340,9 +401,9 @@ export function calculateDefenseWinsFit(player) {
 
 export function calculateProspectPipelineFit(player, playerType = "batter") {
   const age = getAge(player);
-  if (age > 26) return 0;
+  if (age <= 0 || age > 26) return 0;
   let score = 0;
-  score += smoothScore(age, [[19, 35], [21, 35], [22, 30], [23, 24], [24, 18], [25, 8], [26.5, 0]]);
+  score += smoothScore(age, [[16, 35], [19, 35], [21, 35], [22, 30], [23, 24], [24, 18], [25, 8], [26.5, 0]]);
 
   const pot = parseStarRating(player.POT ?? "0");
   const ovr = parseStarRating(player.OVR ?? "0");
@@ -377,10 +438,10 @@ export function calculateVeteranPresenceFit(player, playerType = "batter") {
 
   if (playerType === "batter") {
     score += smoothScore(parseNumber(player["WAR (Batter)"] ?? player.WAR ?? 0), [[1, 5], [2, 10], [3, 15]]);
-    score += smoothScore(parseNumber(player["wRC+"] ?? 0), [[100, 6], [120, 10]]);
+    score += smoothScore(batterRate(player, ["wRC+"], RB.wRC), [[100, 6], [120, 10]]);
   } else {
     score += smoothScore(parseNumber(player["WAR (Pitcher)"] ?? player.WAR ?? 0), [[1, 5], [2, 10], [3, 15]]);
-    score += smoothScore(parseNumber(player["ERA+"] ?? 0), [[100, 6], [120, 10]]);
+    score += smoothScore(pitcherRate(player, ["ERA+"], RB.ERAplus), [[100, 6], [120, 10]]);
   }
   score += smoothScore(age, [[30, 4], [32, 7], [35, 10]]);
   return fitTotal(score);
@@ -399,7 +460,7 @@ export function calculateInningsEatersFit(player, playerType = "pitcher") {
   else if (prone === "Wrecked") score += 0;
   else score += 15;
 
-  score += smoothScore(parseNumber(player.IP ?? 0), [[100, 4], [140, 8], [160, 12], [180, 16], [200, 20]]);
+  score += smoothScore(ipToDecimalOrNull(player.IP) ?? 0, [[100, 4], [140, 8], [160, 12], [180, 16], [200, 20]]);
 
   const ovr = parseStarRating(player.OVR ?? "0");
   if (isStarScale(ovr)) {

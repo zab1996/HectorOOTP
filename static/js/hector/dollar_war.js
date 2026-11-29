@@ -6,6 +6,9 @@ import { isMajorLeague } from "./league.js";
 import { parseSalary, parseYearsLeft, getWar } from "./player_analytics.js";
 
 const MIN_WAR = 0.5;
+
+/** Arbitration salaries are projected to escalate by this factor each year (shared with team_salary / surplus). */
+export const ARB_SALARY_ESCALATOR = 1.4;
 const MIN_SIGNED_FOR_POOL = 8;
 
 /**
@@ -36,7 +39,8 @@ export function poolLabel(pool) {
 function medianOf(values) {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 function playerTypeHint(player) {
@@ -122,9 +126,11 @@ export function buildDollarWarIndex(pitchers, batters) {
         percentile = Math.round((worseOrEqual / info.rates.length) * 100);
       }
 
+      // One-season surplus vs the pool median $/WAR. Sub-replacement / low-WAR
+      // players are valued at max(WAR,0) so an overpaid 0.2-WAR $25M player is negative.
       let vsPool = null;
-      if (info.median != null && war > MIN_WAR && slrM > 0) {
-        vsPool = war * info.median - slrM;
+      if (info.median != null && Number.isFinite(war) && slrM > 0) {
+        vsPool = Math.max(war, 0) * info.median - slrM;
       }
 
       return {

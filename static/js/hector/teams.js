@@ -1,7 +1,47 @@
 import { round2 } from "./util.js";
 import { shouldHideNonMajor } from "./league.js";
 import { teamPitcherStatScore, teamBatterStatSplit } from "./team_stats.js";
-import { parseSalary, getWar } from "./player_analytics.js";
+import { parseSalary, getWar, parseNumber } from "./player_analytics.js";
+import { ipToDecimal } from "./util.js";
+import { pitcherRole } from "./percentiles.js";
+
+/**
+ * Slot model: a club is scored on the players who actually play, not on roster size.
+ * Top `batters` hitters (by PA in stats mode, by Scores.total in ratings mode),
+ * `sp` starters and `rp` relievers (by IP in stats mode, by Scores.total in ratings mode).
+ * Each component = weighted average × number of filled slots.
+ */
+export const TEAM_SLOTS = { batters: 9, sp: 5, rp: 7 };
+export const PA_PER_GAME = 3.7;
+
+function hasCell(v) {
+  const t = String(v ?? "").trim();
+  return t !== "" && t !== "-" && t !== "—";
+}
+
+/** PA, else G × 3.7, else 0. */
+export function batterPlayingTime(b) {
+  if (hasCell(b.PA)) return parseNumber(b.PA);
+  const g = b["G (Batter)"] ?? b.G;
+  return hasCell(g) ? parseNumber(g) * PA_PER_GAME : 0;
+}
+
+function weightedSlotSum(items, slots, weightOf, valuesOf, keys) {
+  const top = items.slice(0, slots);
+  const out = Object.fromEntries(keys.map((k) => [k, 0]));
+  if (!top.length) return out;
+  let wSum = 0;
+  const acc = Object.fromEntries(keys.map((k) => [k, 0]));
+  for (const it of top) {
+    const w = weightOf(it);
+    const vals = valuesOf(it);
+    wSum += w;
+    for (const k of keys) acc[k] += w * (vals[k] ?? 0);
+  }
+  if (!(wSum > 0)) return out;
+  for (const k of keys) out[k] = (acc[k] / wSum) * top.length;
+  return out;
+}
 
 /** Real franchise abbr only — skip blank / dash ORG (FA, undrafted, missing). */
 function orgKey(player) {
@@ -21,26 +61,19 @@ function orgKey(player) {
 export function aggregateTeams(pitchers, batters, opts = {}) {
   const majorsOnly = opts.majorsOnly !== false;
   const useStats = !!opts.useStats;
+  const slots = { ...TEAM_SLOTS, ...(opts.slots || {}) };
 
-  const teamScores = {};
   const teamAges = {};
   const teamPayroll = {}; // { salaryM, war }
+  const teamPit = {}; // { SP: [], RP: [] }
+  const teamBat = {};
 
   function ensure(team) {
-    if (!(team in teamScores)) {
-      teamScores[team] = useStats
-        ? { SP_stats: 0, RP_stats: 0, Batters_Offense: 0, Batters_Defense: 0 }
-        : {
-            SP_curr: 0,
-            RP_curr: 0,
-            SP_pot: 0,
-            RP_pot: 0,
-            Batters_Offense_Curr: 0,
-            Batters_Offense_Pot: 0,
-            Team_Defense: 0,
-          };
+    if (!(team in teamAges)) {
       teamAges[team] = [];
       teamPayroll[team] = { salaryM: 0, war: 0 };
+      teamPit[team] = { SP: [], RP: [] };
+      teamBat[team] = [];
     }
   }
 
@@ -62,23 +95,8 @@ export function aggregateTeams(pitchers, batters, opts = {}) {
     ensure(team);
     pushAge(team, p.Age);
     pushPayroll(team, p, "pitcher");
-    const pos = p.POS || "";
-
-    if (useStats) {
-      const val = teamPitcherStatScore(p);
-      if (pos === "SP") teamScores[team].SP_stats += val;
-      else if (pos === "RP" || pos === "CL") teamScores[team].RP_stats += val;
-    } else {
-      const curr = p.Scores?.curr_total ?? 0;
-      const pot = (p.Scores?.core_potential ?? 0) + (p.Scores?.pitches_potential ?? 0) + (p.Scores?.pot_penalties ?? 0);
-      if (pos === "SP") {
-        teamScores[team].SP_curr += curr;
-        teamScores[team].SP_pot += pot;
-      } else if (pos === "RP" || pos === "CL") {
-        teamScores[team].RP_curr += curr;
-        teamScores[team].RP_pot += pot;
-      }
-    }
+    // POS "P" (unspecified) is bucketed by innings per appearance, never dropped.
+    teamPit[team][pitcherRole(p)].push(p);
   }
 
   for (const b of batters) {
@@ -88,16 +106,55 @@ export function aggregateTeams(pitchers, batters, opts = {}) {
     ensure(team);
     pushAge(team, b.Age);
     pushPayroll(team, b, "batter");
+    teamBat[team].push(b);
+  }
 
+  const total = (p) => p.Scores?.total ?? 0;
+  const byTotal = (a, b) => total(b) - total(a);
+  const teamScores = {};
+  for (const team of Object.keys(teamAges)) {
+    const sc = useStats
+      ? { SP_stats: 0, RP_stats: 0, Batters_Offense: 0, Batters_Defense: 0 }
+      : {
+          SP_curr: 0, RP_curr: 0, SP_pot: 0, RP_pot: 0,
+          Batters_Offense_Curr: 0, Batters_Offense_Pot: 0, Team_Defense: 0,
+        };
+    const sp = teamPit[team].SP;
+    const rp = teamPit[team].RP;
     if (useStats) {
-      const split = teamBatterStatSplit(b);
-      teamScores[team].Batters_Offense += split.offense;
-      teamScores[team].Batters_Defense += split.defense;
+      const ipOf = (p) => ipToDecimal(p.IP);
+      const sortIp = (a, b) => ipOf(b) - ipOf(a) || byTotal(a, b);
+      const pitchScore = (p) => ({ v: teamPitcherStatScore(p) });
+      sc.SP_stats = weightedSlotSum(sp.sort(sortIp), slots.sp, ipOf, pitchScore, ["v"]).v;
+      sc.RP_stats = weightedSlotSum(rp.sort(sortIp), slots.rp, ipOf, pitchScore, ["v"]).v;
+      const paOf = (b) => batterPlayingTime(b);
+      const lineup = teamBat[team].sort((a, b) => paOf(b) - paOf(a) || byTotal(a, b));
+      const split = weightedSlotSum(lineup, slots.batters, paOf, teamBatterStatSplit, ["offense", "defense"]);
+      sc.Batters_Offense = split.offense;
+      sc.Batters_Defense = split.defense;
     } else {
-      teamScores[team].Batters_Offense_Curr += b.Scores?.offense ?? 0;
-      teamScores[team].Batters_Offense_Pot += b.Scores?.offense_potential ?? 0;
-      teamScores[team].Team_Defense += b.Scores?.defense ?? 0;
+      const one = () => 1;
+      const pitchVals = (p) => ({
+        curr: p.Scores?.curr_total ?? 0,
+        pot: (p.Scores?.core_potential ?? 0) + (p.Scores?.pitches_potential ?? 0) + (p.Scores?.pot_penalties ?? 0),
+      });
+      const spv = weightedSlotSum(sp.sort(byTotal), slots.sp, one, pitchVals, ["curr", "pot"]);
+      const rpv = weightedSlotSum(rp.sort(byTotal), slots.rp, one, pitchVals, ["curr", "pot"]);
+      sc.SP_curr = spv.curr;
+      sc.SP_pot = spv.pot;
+      sc.RP_curr = rpv.curr;
+      sc.RP_pot = rpv.pot;
+      const batVals = (b) => ({
+        off: b.Scores?.offense ?? 0,
+        pot: b.Scores?.offense_potential ?? 0,
+        def: b.Scores?.defense ?? 0,
+      });
+      const bv = weightedSlotSum(teamBat[team].sort(byTotal), slots.batters, one, batVals, ["off", "pot", "def"]);
+      sc.Batters_Offense_Curr = bv.off;
+      sc.Batters_Offense_Pot = bv.pot;
+      sc.Team_Defense = bv.def;
     }
+    teamScores[team] = sc;
   }
 
   function dollarPerWar(team) {

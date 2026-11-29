@@ -204,14 +204,10 @@ function renderYoy(yoy) {
       </tr>`;
     })
     .join("");
-  const trend = yoy.league_trend
-    ? `<p class="muted">League trend: <strong>${escapeHtml(labelStatus(yoy.league_trend))}</strong>${
-        yoy.avg_win_pct_change != null
-          ? ` (avg W% Δ ${yoy.avg_win_pct_change >= 0 ? "+" : ""}${fmtPct(yoy.avg_win_pct_change)})`
-          : ""
-      }${
+  const trend = yoy.all_changes?.length
+    ? `<p class="muted">W% regressed toward .500 (k=70 games)${
         yoy.season_games
-          ? ` · Wins +/- paces current W% over a <strong>${escapeHtml(String(yoy.season_games))}</strong>-game season (from last year’s W+L).`
+          ? ` · Wins +/- paces regressed current W% over a <strong>${escapeHtml(String(yoy.season_games))}</strong>-game season (from last year’s W+L).`
           : ""
       }</p>`
     : '<p class="muted">Need ly% / lyW / lyL on Team List for year-over-year trends.</p>';

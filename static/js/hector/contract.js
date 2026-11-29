@@ -1,4 +1,4 @@
-import { round4 } from "./util.js";
+import { round4, ipToDecimal } from "./util.js";
 import { parseYearsLeft } from "./player_analytics.js";
 
 export const POSITION_GROUPS = {
@@ -119,7 +119,8 @@ function percentileSorted(sorted, p) {
 function medianOf(values) {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 function filterSalaryOutliers(salaries) {
@@ -197,7 +198,7 @@ export function findComparablePlayers(playerDict, playerType, pool, filters = {}
     warMax = selectedWar + warPitcherRange;
     rwarMin = selectedRwar - rwarRange;
     rwarMax = selectedRwar + rwarRange;
-    const selectedIp = parseNumber(playerDict.IP ?? 0);
+    const selectedIp = ipToDecimal(playerDict.IP ?? 0);
     if (selectedIp > 0) minIp = Math.min(PITCHER_IP_FLOOR, selectedIp);
   }
 
@@ -224,7 +225,7 @@ export function findComparablePlayers(playerDict, playerType, pool, filters = {}
       if (selectedWrc > 0 && (pWrc <= 0 || !(wrcMin <= pWrc && pWrc <= wrcMax))) continue;
       if (selectedWar !== 0 && !(warMin <= pWar && pWar <= warMax)) continue;
     } else {
-      const pIp = parseNumber(p.IP ?? 0);
+      const pIp = ipToDecimal(p.IP ?? 0);
       if (pIp < minIp) continue;
       const pEra = parseNumber(p["ERA+"] ?? 0);
       const pFip = parseNumber(p["FIP-"] ?? 0);
@@ -310,15 +311,34 @@ function pickPricingComps(scored, includePreFa) {
   return out;
 }
 
-function dollarWarRates(comps, playerType, targetGroup) {
-  const rates = [];
+/** Comps usable for a $/WAR rate: { slr, war } in dollars / WAR. */
+function dollarWarSamples(comps, playerType, targetGroup) {
+  const out = [];
   for (const c of comps) {
-    if (scarcityGroup(c.POS) !== targetGroup) continue;
+    if (targetGroup != null && scarcityGroup(c.POS) !== targetGroup) continue;
     const war = playerWar(c, playerType);
     const slr = parseCurrency(c.SLR ?? 0);
-    if (war > MIN_WAR_FOR_RATE && slr > 0) rates.push(slr / war);
+    if (war > MIN_WAR_FOR_RATE && slr > 0) out.push({ slr, war });
   }
-  return rates;
+  return out;
+}
+
+/** Aggregate $/WAR = Σ salary / Σ WAR (not the median of per-player ratios, which overweights tiny-WAR deals). */
+function aggregateRate(samples) {
+  let s = 0;
+  let w = 0;
+  for (const x of samples) {
+    s += x.slr;
+    w += x.war;
+  }
+  return w > 0 ? s / w : null;
+}
+
+/** Contract length for a comp: total term (TY, with CV) when present, else years remaining (YL). */
+function compContractYears(c) {
+  const ty = parseNumber(c.TY ?? 0);
+  if (ty > 0 && parseCurrency(c.CV ?? 0) > 0) return ty;
+  return parseYearsLeft(c.YL ?? "").years;
 }
 
 /**
@@ -353,23 +373,19 @@ export function suggestContract(comparables, playerDict, playerType, options = {
   if (!salaries.length) return null;
 
   const targetGroup = scarcityGroup(playerDict.POS);
-  let rates = dollarWarRates(top, playerType, targetGroup);
-  if (rates.length < MIN_DOLLAR_WAR_RATES) {
-    rates = [];
-    for (const c of top) {
-      const war = playerWar(c, playerType);
-      const slr = parseCurrency(c.SLR ?? 0);
-      if (war > MIN_WAR_FOR_RATE && slr > 0) rates.push(slr / war);
-    }
+  let rateSamples = dollarWarSamples(top, playerType, targetGroup);
+  if (rateSamples.length < MIN_DOLLAR_WAR_RATES) {
+    rateSamples = dollarWarSamples(top, playerType, null);
   }
 
   let aav;
   let method;
   const premium = positionPremium(playerDict.POS);
   const selectedWar = Math.max(0, playerWar(playerDict, playerType));
-  if (rates.length >= MIN_DOLLAR_WAR_RATES) {
-    const medRate = medianOf(rates);
-    aav = medRate * selectedWar * premium;
+  let rate = null;
+  if (rateSamples.length >= MIN_DOLLAR_WAR_RATES) {
+    rate = aggregateRate(rateSamples);
+    aav = rate * selectedWar * premium;
     method = "dollar_per_war";
   } else {
     aav = medianOf(salaries);
@@ -379,9 +395,7 @@ export function suggestContract(comparables, playerDict, playerType, options = {
   aav = Math.round(aav);
 
   const age = parseAge(playerDict.Age, 25);
-  const yearsList = top
-    .map((c) => parseYearsLeft(c.YL ?? "").years)
-    .filter((y) => y > 0);
+  const yearsList = top.map(compContractYears).filter((y) => y > 0);
   let baseYears = yearsList.length ? medianOf(yearsList) : 3;
   let years;
   if (age >= 32) years = Math.max(1, Math.trunc(baseYears * 0.7));
@@ -397,6 +411,7 @@ export function suggestContract(comparables, playerDict, playerType, options = {
     n_comps: top.length,
     n_signed: nSigned,
     n_with_salary: rawSalaries.length,
+    dollars_per_war: rate,
     include_pre_fa: includePreFa,
     method,
   };

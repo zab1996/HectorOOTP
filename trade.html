@@ -16,9 +16,15 @@
       <form id="settings-form" class="inline-form">
         <label># Teams <input type="number" id="num-teams" min="2" max="50" /></label>
         <label># Rounds <input type="number" id="num-rounds" min="1" max="50" /></label>
+        <label class="tip" data-tip="Discount rate r for multi-year Surplus PV (e.g. 8)">Discount % <input type="number" id="discount-rate" min="0" max="50" step="0.5" /></label>
         <button type="submit" class="btn">Update</button>
         <span class="muted" id="pick-base"></span>
       </form>
+      <p class="park-toggle-row">
+        <label class="chk tip" data-tip="Totals use max(0, score − replacement)^1.35 per player (replacement = 25th pct of MLB-rostered players of that type), so three scrubs no longer equal one star. Raw linear totals are always shown alongside.">
+          <input type="checkbox" id="replacement-toggle" /> Replacement-level adjustment
+        </label>
+      </p>
       <p class="park-toggle-row">
         <label class="chk tip" data-tip="Park-adjust AVG/HR (batters) and ERA/HR/9 (pitchers), and scale each player’s Trade Total (and side totals / comparison) from home-team PF. OPS+, wRC+, ERA+, FIP-, WAR, Curr/Pot stay unchanged. Requires Team List upload.">
           <input type="checkbox" id="park-normalize-toggle" /> Neutral park (counting stats)
@@ -61,6 +67,7 @@
                 <th class="col-num tip" data-tip="Pitchers only (lower better, already park-adjusted)">FIP-</th>
                 <th class="col-num">SLR</th>
                 <th class="col-num tip" data-tip="Salary ÷ WAR vs role pool (SP / RP / batters)">$/WAR</th>
+                <th class="col-num tip" data-tip="Multi-year discounted surplus (PV, $M): Σ (projected WAR × pool $/WAR − salary) ÷ (1+r)^t over years of control. Pre-arb/arb/signed handled; see Glossary.">Surplus PV</th>
                 <th class="col-num">Total</th>
               </tr>
             </thead>
@@ -103,6 +110,7 @@
                 <th class="col-num tip" data-tip="Pitchers only (lower better, already park-adjusted)">FIP-</th>
                 <th class="col-num">SLR</th>
                 <th class="col-num tip" data-tip="Salary ÷ WAR vs role pool (SP / RP / batters)">$/WAR</th>
+                <th class="col-num tip" data-tip="Multi-year discounted surplus (PV, $M): Σ (projected WAR × pool $/WAR − salary) ÷ (1+r)^t over years of control. Pre-arb/arb/signed handled; see Glossary.">Surplus PV</th>
                 <th class="col-num">Total</th>
               </tr>
             </thead>
@@ -119,7 +127,7 @@
       <div class="cmp-grid" id="comparison"></div>
     </section>
   </main>
-  <script type="module" src="static/js/pages/trade.js?v=3"></script>
+  <script type="module" src="static/js/pages/trade.js?v=4"></script>
   <script src="static/js/tooltips.js"></script>
   <script type="module">
     import { bindPlayerCardRows } from "./static/js/player-card.js?v=41";

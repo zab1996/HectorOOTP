@@ -7,6 +7,7 @@ import {
 } from "../hector/index.js";
 import { findPlayerByName } from "../hector/trade.js";
 import { buildDollarWarIndex, formatDpw } from "../hector/dollar_war.js";
+import { buildSurplusModel, formatSurplus } from "../hector/surplus.js";
 import { playerUrl } from "../hector/store.js";
 import { formatOrdinal } from "../hector/util.js";
 import { writeCompareSeed } from "../compare_seed.js";
@@ -14,6 +15,12 @@ import { writeCompareSeed } from "../compare_seed.js";
 if (!(await requireData())) throw new Error("redirect");
 const state = await mountShell("contract");
 const dwIndex = buildDollarWarIndex(state.pitchers, state.batters);
+
+function discountRate() {
+  const v = Number(document.getElementById("discount-rate")?.value);
+  return Number.isFinite(v) && v >= 0 && v < 100 ? v / 100 : 0.08;
+}
+let surplusModel = buildSurplusModel(state.pitchers, state.batters, dwIndex, { rate: discountRate() });
 
 const MAX_COMP_PICKS = 2;
 
@@ -90,6 +97,7 @@ function updateCompareBar() {
 function renderSuggestion(player, playerType, comps, includePreFa) {
   const suggestion = suggestContract(comps, player, playerType, { includePreFa });
   const sugEl = document.getElementById("suggestion");
+  renderSurplus(player, playerType, suggestion);
   const ctx = dwIndex.context(player, playerType);
   const dpwNote =
     ctx.median != null
@@ -100,7 +108,7 @@ function renderSuggestion(player, playerType, comps, includePreFa) {
   if (suggestion) {
     const n = suggestion.n_comps ?? 0;
     const methodLabel =
-      suggestion.method === "dollar_per_war" ? "$/WAR × WAR" : "median SLR";
+      suggestion.method === "dollar_per_war" ? "Σ salary/Σ WAR × WAR" : "median SLR";
     const preFaNote = includePreFa
       ? "including pre-arb/arb"
       : "signed deals only";
@@ -114,6 +122,33 @@ function renderSuggestion(player, playerType, comps, includePreFa) {
       "No contract suggestion (need comps with salary data)." +
       (dpwNote ? dpwNote.replace(/^ · /, " ") : "");
   }
+}
+
+/** Multi-year discounted surplus: current contract and (when available) the suggested deal. */
+function renderSurplus(player, playerType, suggestion) {
+  const el = document.getElementById("surplus-line");
+  if (!el) return;
+  const cur = surplusModel.value(player, playerType);
+  if (cur.pv == null) {
+    el.textContent = "Multi-year surplus: n/a (no pool $/WAR or contract years for this player).";
+    return;
+  }
+  const r = (cur.rate * 100).toFixed(1);
+  const parts = [
+    `Current deal: <strong>${formatSurplus(cur.pv)}</strong> PV over ${cur.n_years} yr (${cur.status.replace("_", "-")}; proj WAR ${cur.war_projected.toFixed(1)} vs ${cur.war_now.toFixed(1)} season)`,
+  ];
+  if (suggestion) {
+    const sug = surplusModel.value(player, playerType, {
+      aav: suggestion.aav / 1_000_000,
+      years: suggestion.years,
+    });
+    if (sug.pv != null) {
+      parts.push(`Suggested deal at pool $/WAR: <strong>${formatSurplus(sug.pv)}</strong> PV (aging included)`);
+    }
+  }
+  const ctx = dwIndex.context(player, playerType);
+  if (ctx.vs_pool != null) parts.push(`1-season vs pool: ${formatSurplus(ctx.vs_pool)}`);
+  el.innerHTML = `${parts.join(" · ")} <span class="muted">· r=${r}%, $/WAR ${formatDpw(cur.per_war)}</span>`;
 }
 
 function rowCheckbox(c) {
@@ -282,6 +317,11 @@ function refreshAnalysisFromFilters() {
 wireAutocomplete(document.getElementById("player-name"));
 
 document.getElementById("include-prefa").addEventListener("change", () => {
+  renderResults();
+});
+
+document.getElementById("discount-rate")?.addEventListener("input", () => {
+  surplusModel = buildSurplusModel(state.pitchers, state.batters, dwIndex, { rate: discountRate() });
   renderResults();
 });
 

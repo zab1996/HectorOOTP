@@ -1,7 +1,7 @@
 /** Team Salary grid helpers — relative-year payroll view from YL / SLR / AAV / extensions. */
 
 import { parseYearsLeft, parseSalary, parseNumber, hasExtension, getAge, getWar } from "./player_analytics.js";
-import { formatDpw } from "./dollar_war.js";
+import { formatDpw, ARB_SALARY_ESCALATOR } from "./dollar_war.js";
 
 export const MAX_SALARY_YEARS = 10;
 
@@ -92,15 +92,20 @@ export function extensionAavM(player) {
  */
 export function playerControlYears(player, valueMode = "slr") {
   const yl = parseYearsLeft(player?.YL ?? "");
-  const years = Math.max(0, Math.min(MAX_SALARY_YEARS, yl.years || 0));
   const mainAmt = mainSalaryM(player, valueMode);
+  // YL "-" / 0 with a salary still pays SLR this season — never drop the current year.
+  let years = Math.max(0, Math.min(MAX_SALARY_YEARS, yl.years || 0));
+  if (years === 0 && parseSalary(player?.SLR ?? 0) > 0) years = 1;
   const slots = [];
 
   for (let i = 0; i < years; i++) {
+    // Arbitration salaries rise each year; project them instead of holding flat.
+    const projected = yl.status === "arbitration" && i > 0;
     slots.push({
       kind: "main",
-      amountM: mainAmt,
+      amountM: projected ? mainAmt * ARB_SALARY_ESCALATOR ** i : mainAmt,
       status: yl.status,
+      ...(projected ? { projected: true } : {}),
     });
   }
 

@@ -54,3 +54,22 @@ export function formatOrdinal(n) {
   if (!Number.isFinite(v)) return String(n ?? "");
   return `${v}${ordinalSuffix(v)}`;
 }
+
+export function ipToDecimalOrNull(val) {
+  if (val == null) return null;
+  const s = String(val).trim().replace(/,/g, "");
+  if (!s || s === "-" || s === "—" || s === "N/A") return null;
+  const m = s.match(/^(-?\d+)(?:\.(\d+))?$/);
+  if (!m) {
+    const n = parseFloat(s);
+    return Number.isFinite(n) ? n : null;
+  }
+  const whole = parseInt(m[1], 10);
+  if (m[2] == null) return whole;
+  if (m[2].length === 1 && m[2] <= "2") return whole + parseInt(m[2], 10) / 3;
+  return parseFloat(s);
+}
+
+export function ipToDecimal(val) {
+  return ipToDecimalOrNull(val) ?? 0;
+}

@@ -22,6 +22,23 @@ export const REQUIRED_BATTER_FIELDS = [
   "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF",
 ];
 
+/**
+ * OOTP innings notation: "45.2" means 45 and 2/3 innings (not 45.2).
+ * Fractional part is outs (.0/.1/.2); anything else is treated as a true decimal.
+ * Blank / "-" / non-numeric → 0 (use ipToDecimalOrNull when missing matters).
+ */
+export { ipToDecimalOrNull, ipToDecimal } from "./util.js";
+
+/** VELO export is a range ("93-95"); returns the midpoint (single numbers pass through). */
+export function veloMidpoint(val) {
+  if (val == null) return 0;
+  const s = String(val).trim();
+  const m = s.match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)/);
+  if (m) return (parseFloat(m[1]) + parseFloat(m[2])) / 2;
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export function disambiguateHeaders(headers) {
   const processed = [];
   let conSeen = 0;
