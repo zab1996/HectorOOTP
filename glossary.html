@@ -41,11 +41,11 @@
     <dl class="glossary-list">
       <div>
         <dt>Total Score (stats)</dt>
-        <dd>WAR 28%, ERA+ 28% (scaled by IP sample reliability — full at 120 IP SP / 50 IP RP), rWAR 14%, FIP- 10% (lower better; sample-scaled), HLD 5% (RP/CL only). IP is not in the score. Prefer WAR or rWAR in Options by raising one and lowering the other.</dd>
+        <dd>WAR 28%, ERA+ 28%, rWAR 14%, FIP- 10% (lower better), HLD 5% (RP/CL only). ERA+ and FIP- are <strong>regressed to league average (100)</strong> at low IP: value = 100 + (observed − 100) × IP ÷ (IP + k), k = 60 IP (SP) / 25 IP (RP) — a small sample is pulled toward average instead of toward zero (Options → sample reliability; Regression 0 restores the old linear scaling). IP is not in the score. Prefer WAR or rWAR in Options by raising one and lowering the other.</dd>
       </div>
       <div>
         <dt>Total Score (ratings)</dt>
-        <dd>Full pitcher value: current core + arsenal + all potentials + other attributes + penalties. Used when Use Ratings-Based Scoring is on.</dd>
+        <dd>Full pitcher value: current core + arsenal + all potentials + other attributes + penalties, <strong>× role factor</strong> (SP 1.0, RP/CL 0.88 by default; SPs with STM &lt; 40 get up to a further −15%) because relievers pitch far fewer innings. <strong>Potentials</strong> only count the believed share of the POT − current gap: it fades with age (full at ≤19, none at 27+) and shrinks with scout accuracy (Very High 1.0 / High 0.85 / Average 0.7 / Low 0.5 / Very Low 0.35). Core Stuff / Movement / Control weights are unchanged. Used when Use Ratings-Based Scoring is on.</dd>
       </div>
       <div>
         <dt>Pitch Score</dt>
@@ -73,11 +73,11 @@
     <dl class="glossary-list">
       <div>
         <dt>Total Score (stats)</dt>
-        <dd>wRC+ 30% and OPS+ 15% (scaled by games — full at 120 G), WAR 30%. ZR, UBR, and CERA default to weight 0 (still shown on the table; raise in Options for an extra boost on top of WAR). G is not in the score.</dd>
+        <dd>wRC+ 30% and OPS+ 15% (regressed to league average 100 at low games: 100 + (observed − 100) × G ÷ (G + 55)), WAR 30%. ZR, UBR, and CERA default to weight 0 (still shown on the table; raise in Options for an extra boost on top of WAR). G is not in the score.</dd>
       </div>
       <div>
         <dt>Total Score (ratings)</dt>
-        <dd>Offense + offense potential + defense + baserunning + scout accuracy (as weighted). Used when Use Ratings-Based Scoring is on.</dd>
+        <dd>Offense + offense potential + defense + baserunning + scout accuracy + <strong>positional value</strong> (as weighted). Offense potential counts only the believed share of the POT − current gap (age: full at ≤19, none at 27+; scout accuracy shrinks it further). Used when Use Ratings-Based Scoring is on.</dd>
       </div>
       <div>
         <dt>Offense</dt>
@@ -89,7 +89,15 @@
       </div>
       <div>
         <dt>Defense</dt>
-        <dd>Position-gated fielding value (catcher / infield / outfield skills as relevant to primary POS). DH contributes 0 defense. Range/arm weights can vary by position (e.g. SS range, 3B arm, CF range).</dd>
+        <dd>Position-gated fielding value (catcher / infield / outfield skills as relevant to primary POS). DH contributes 0 defense. Range/arm weights can vary by position (e.g. SS range, 3B arm, CF range); 1B range/arm default to 0.1 (was 0.2) and 2B/SS can optionally weight TDP.</dd>
+      </div>
+      <div>
+        <dt>Positional value (ratings)</dt>
+        <dd>Runs-scale constant for the primary POS (C +12, SS +7, 2B/CF +3, 3B +2, LF/RF −7, 1B −12, DH −17) × Points per run (default 0.15; 0 = off). A player who also rates ≥50 at a more premium position (per-position ratings columns) earns up to half the gap. Not applied in stats mode — WAR already includes position.</dd>
+      </div>
+      <div>
+        <dt>Calibrate to my league</dt>
+        <dd>Opt-in button on Options → Batter weights: fits Contact/Gap/Power/Eye/K’s to wRC+ across MLB batters with ≥100 G (OLS), rescales to your current weight sum, and shows current vs proposed weights and correlation. Nothing changes until you click Apply. Batters only.</dd>
       </div>
       <div>
         <dt>OVR / POT Stars</dt>

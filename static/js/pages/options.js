@@ -22,7 +22,13 @@ import {
   SECTION_BLURBS,
   defensePositionSubgroups,
 } from "../hector/weights_ui.js";
-import { defaultPitcherWeights, defaultBatterWeights } from "../hector/weights.js";
+import {
+  defaultPitcherWeights,
+  defaultBatterWeights,
+  mergePitcherWeights,
+  mergeBatterWeights,
+} from "../hector/weights.js";
+import { calibrateBatterWeights, applyBatterCalibration } from "../hector/calibrate.js";
 import { mergePitcherStatWeights, mergeBatterStatWeights } from "../hector/stat_weights.js";
 
 const DEFAULT_URL_TEMPLATE =
@@ -171,20 +177,14 @@ function render() {
   renderMyTeam();
   renderPanel(
     document.getElementById("panel-pitchers"),
-    {
-      ...s.pitcherWeights,
-      penalties: {
-        ...defaultPitcherWeights().penalties,
-        ...(s.pitcherWeights?.penalties || {}),
-      },
-    },
+    mergePitcherWeights(s.pitcherWeights),
     PITCHER_SECTIONS,
     "pitcher",
     "Pitcher weights"
   );
   renderPanel(
     document.getElementById("panel-batters"),
-    s.batterWeights,
+    mergeBatterWeights(s.batterWeights),
     BATTER_SECTIONS,
     "batter",
     "Batter weights"
@@ -207,6 +207,8 @@ function render() {
     const panel = document.getElementById(`panel-${t}`);
     if (panel) panel.hidden = tab !== t;
   }
+  const calPanel = document.getElementById("calibrate-panel");
+  if (calPanel) calPanel.hidden = tab !== "batters";
   document.querySelectorAll(".tab-btn").forEach((b) =>
     b.classList.toggle("btn-accent", b.dataset.tab === tab)
   );
@@ -222,7 +224,65 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     }
     url.searchParams.set("tab", next);
     window.history.replaceState({}, "", url.pathname + "?" + url.searchParams.toString());
-    render();
+    // --- Calibrate to my league (batters only, opt-in) ---
+let calibration = null;
+
+function fmtR(v) {
+  return Number.isFinite(v) ? v.toFixed(3) : "—";
+}
+
+function renderCalibration() {
+  const out = document.getElementById("calibrate-result");
+  const applyBtn = document.getElementById("calibrate-apply");
+  if (!calibration) {
+    out.innerHTML = "";
+    applyBtn.hidden = true;
+    return;
+  }
+  if (!calibration.ok) {
+    out.textContent = calibration.reason;
+    applyBtn.hidden = true;
+    return;
+  }
+  const c = calibration;
+  const rows = c.fields
+    .map(
+      (f) => `<tr><td>${escapeHtml(f.col)}</td><td>${f.current.toFixed(3)}</td>
+        <td><strong>${f.proposed.toFixed(3)}</strong></td><td>${f.raw.toFixed(2)}</td></tr>`
+    )
+    .join("");
+  out.innerHTML = `
+    <p>Fit on <strong>${c.n}</strong> MLB batters. Correlation of the offense score with wRC+:
+    current weights <strong>${fmtR(c.r_current)}</strong> → proposed <strong>${fmtR(c.r_proposed)}</strong>
+    (unconstrained OLS ${fmtR(c.r_ols)}).</p>
+    <table class="data-table"><thead><tr><th>Rating</th><th>Current</th><th>Proposed</th><th>Raw wRC+ per rating pt</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="muted">Apply sets both the current and potential offense weights to the proposed shape
+    (each rescaled to its existing total).</p>`;
+  applyBtn.hidden = false;
+}
+
+document.getElementById("calibrate-run").addEventListener("click", () => {
+  const s = loadState();
+  calibration = calibrateBatterWeights(s.batters || [], mergeBatterWeights(s.batterWeights));
+  renderCalibration();
+});
+
+document.getElementById("calibrate-apply").addEventListener("click", async () => {
+  if (!calibration?.ok) return;
+  const s = loadState();
+  await setWeights(null, applyBatterCalibration(mergeBatterWeights(s.batterWeights), calibration), true);
+  flashBanner(
+    hasData()
+      ? "Calibrated batter weights applied and players rescored."
+      : "Calibrated batter weights saved."
+  );
+  calibration = null;
+  renderCalibration();
+  render();
+});
+
+render();
   });
 });
 
@@ -279,10 +339,10 @@ document.getElementById("weights-form").addEventListener("submit", async (e) => 
   const s = loadState();
 
   if (which === "pitcher") {
-    const next = applyFormWeights(s.pitcherWeights || defaultPitcherWeights(), formObj, "pitcher");
+    const next = applyFormWeights(mergePitcherWeights(s.pitcherWeights), formObj, "pitcher");
     await setWeights(next, null, true);
   } else if (which === "batter") {
-    const next = applyFormWeights(s.batterWeights || defaultBatterWeights(), formObj, "batter");
+    const next = applyFormWeights(mergeBatterWeights(s.batterWeights), formObj, "batter");
     await setWeights(null, next, true);
   } else if (which === "pitcher-stats") {
     const next = applyFormWeights(

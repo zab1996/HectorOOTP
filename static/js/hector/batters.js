@@ -1,4 +1,5 @@
 import { round2 } from "./util.js";
+import { batterWeightsWithDefaults, potentialGapFactor, effectivePotential } from "./weights.js";
 import {
   parseStatValue,
   BATTER_STAT_WEIGHTS,
@@ -34,7 +35,12 @@ export function calculateBatterStatScore(player, statWeightsModule = null) {
     return [null, false];
   }
 
-  const rateScale = batterRateReliability(games, cfg.sample_reliability);
+  const rel = cfg.sample_reliability || {};
+  const regress = (rel.regression ?? 1) !== 0;
+  // Regression to the league mean: weight on the observed value is n/(n+k)
+  const sampleShare = regress
+    ? games / (games + (rel.regression_k_g ?? 55))
+    : batterRateReliability(games, rel);
   const pos = String(player.POS || "").toUpperCase();
   let statScore = 0.0;
   for (const [statName, config] of Object.entries(statWeights)) {
@@ -53,6 +59,7 @@ export function calculateBatterStatScore(player, statWeightsModule = null) {
     const scaleFactor = config.scale_factor ?? 1.0;
     rawValue *= scaleFactor;
 
+    const sensitive = !!config.sample_sensitive;
     let contrib;
     if (statName in normalization) {
       const norm = normalization[statName];
@@ -61,21 +68,60 @@ export function calculateBatterStatScore(player, statWeightsModule = null) {
       const scaleTo = norm.scale_to ?? 100;
       const span = maxVal - minVal;
       if (!(span > 0)) continue;
-      const clamped = Math.max(minVal, Math.min(maxVal, rawValue));
-      const normalized =
-        config.higher_is_better === false
-          ? ((maxVal - clamped) / span) * scaleTo
-          : ((clamped - minVal) / span) * scaleTo;
+      const toNorm = (v) => {
+        const c = Math.max(minVal, Math.min(maxVal, v));
+        return config.higher_is_better === false
+          ? ((maxVal - c) / span) * scaleTo
+          : ((c - minVal) / span) * scaleTo;
+      };
+      let normalized = toNorm(rawValue);
+      if (sensitive && regress) {
+        const mean = toNorm((config.baseline ?? 0) * scaleFactor);
+        normalized = mean + (normalized - mean) * sampleShare;
+      }
       contrib = normalized * weight;
+    } else if (sensitive && regress) {
+      const base = (config.baseline ?? 0) * scaleFactor;
+      contrib = (base + (rawValue - base) * sampleShare) * weight;
     } else {
       contrib = rawValue * weight;
     }
 
-    if (config.sample_sensitive) contrib *= rateScale;
+    // Legacy mode: rate stats scale toward 0 with games
+    if (sensitive && !regress) contrib *= sampleShare;
 
     statScore += contrib;
   }
   return [round2(statScore), true];
+}
+
+const POSITION_RATING_COLS = ["C", "SS", "CF", "2B", "3B", "RF", "LF", "1B"];
+
+/**
+ * Positional value in score points: runs-scale constant for the primary POS × points_per_run.
+ * Players who also rate well (≥ versatility_min_rating) at a more premium position get part of the
+ * gap, scaled by how far that rating exceeds the minimum (full credit at +20).
+ */
+export function positionalAdjustment(player, pos, cfg) {
+  if (!cfg) return 0;
+  const ppr = cfg.points_per_run ?? 0;
+  if (!ppr) return 0;
+  const base = Number(cfg[pos]);
+  if (!Number.isFinite(base)) return 0;
+  let runs = base;
+  const vers = cfg.versatility ?? 0;
+  const minR = cfg.versatility_min_rating ?? 50;
+  if (vers > 0) {
+    for (const q of POSITION_RATING_COLS) {
+      if (q === pos) continue;
+      const r = parseFloat(player?.[q]);
+      const adj = Number(cfg[q]);
+      if (!Number.isFinite(r) || !Number.isFinite(adj) || r < minR || adj <= base) continue;
+      const cand = base + (adj - base) * Math.min(1, (r - minR) / 20) * vers;
+      if (cand > runs) runs = cand;
+    }
+  }
+  return runs * ppr;
 }
 
 export function calculateBatterScore(player, sectionWeights, useStats = false, statWeightsModule = null) {
@@ -105,6 +151,7 @@ export function calculateBatterScore(player, sectionWeights, useStats = false, s
     "IF RNG": ["defense", "infield", "infield_range"],
     "IF ERR": ["defense", "infield", "infield_error"],
     "IF ARM": ["defense", "infield", "infield_arm"],
+    TDP: ["defense", "infield", "infield_tdp"],
     "OF RNG": ["defense", "outfield", "outfield_range"],
     "OF ERR": ["defense", "outfield", "outfield_error"],
     "OF ARM": ["defense", "outfield", "outfield_arm"],
@@ -112,6 +159,13 @@ export function calculateBatterScore(player, sectionWeights, useStats = false, s
     STE: ["baserunning", "stealing"],
     RUN: ["baserunning", "running"],
     SctAcc: ["scout_accuracy"],
+  };
+
+  sectionWeights = batterWeightsWithDefaults(sectionWeights);
+  const potGap = potentialGapFactor(player, sectionWeights.potential_model);
+  const potCurrentKey = {
+    contact_potential: "CON", gap_potential: "GAP", power_potential: "POW",
+    eye_potential: "EYE", strikeouts_potential: "K's",
   };
 
   let overallScore = 0.0;
@@ -134,7 +188,8 @@ export function calculateBatterScore(player, sectionWeights, useStats = false, s
       overallScore += val * weight;
     } else if (weightPath[0] === "potential") {
       const weight = sectionWeights.potential?.[weightPath[1]] ?? 0;
-      potentialScore += val * weight;
+      const curVal = toNumber(player[potCurrentKey[weightPath[1]]] ?? "-");
+      potentialScore += effectivePotential(curVal, val, potGap) * weight;
     } else if (weightPath[0] === "defense") {
       if (weightPath.length === 3) {
         const section = weightPath[1];
@@ -144,7 +199,7 @@ export function calculateBatterScore(player, sectionWeights, useStats = false, s
           defenseScore += val * weight;
         } else if (["1B", "2B", "3B", "SS"].includes(pos) && section === "infield") {
           let weight;
-          if (key === "infield_range" || key === "infield_arm") {
+          if (key === "infield_range" || key === "infield_arm" || key === "infield_tdp") {
             weight = sectionWeights.defense.infield?.[key]?.[pos] ?? 0;
           } else {
             weight = sectionWeights.defense.infield?.[key] ?? 0;
@@ -174,8 +229,10 @@ export function calculateBatterScore(player, sectionWeights, useStats = false, s
   defenseScore *= metaDefense;
   baserunningScore *= metaBaserunning;
   scoutAccuracyScore *= metaScout;
+  const positionalScore = positionalAdjustment(player, pos, sectionWeights.position);
   let total =
-    overallScore + potentialScore + defenseScore + baserunningScore + scoutAccuracyScore;
+    overallScore + potentialScore + defenseScore + baserunningScore + scoutAccuracyScore +
+    positionalScore;
 
   let statScore = null;
   let usedStats = false;
@@ -194,6 +251,7 @@ export function calculateBatterScore(player, sectionWeights, useStats = false, s
     defense: round2(defenseScore),
     baserunning: round2(baserunningScore),
     scout_accuracy: round2(scoutAccuracyScore),
+    positional: round2(positionalScore),
     total: round2(total),
     overall_stars: player.OVR ?? "0 Stars",
     potential_stars: player.POT ?? "0 Stars",

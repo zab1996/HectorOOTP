@@ -61,6 +61,25 @@ export const DEFAULT_PITCHER_WEIGHTS = {
     "penalty_sp_low_control_potential": -0.3,
     "no_pitch_50_plus": -0.4,
     "no_pitch_potential_50_plus": -0.4
+  },
+  "role": {
+    "sp_multiplier": 1.0,
+    "rp_multiplier": 0.88,
+    "cl_multiplier": 0.88,
+    "penalty_scale": 10,
+    "sp_stamina_threshold": 40,
+    "sp_stamina_max_discount": 0.15
+  },
+  "potential_model": {
+    "age_strength": 1.0,
+    "zero_age": 27,
+    "span_years": 8,
+    "scout_shrink": 1.0,
+    "acc_very_high": 1.0,
+    "acc_high": 0.85,
+    "acc_average": 0.7,
+    "acc_low": 0.5,
+    "acc_very_low": 0.35
   }
 };
 
@@ -93,14 +112,18 @@ export const DEFAULT_BATTER_WEIGHTS = {
     },
     "infield": {
       "infield_range": {
-        "1B": 0.2,
+        "1B": 0.1,
         "2B": 0.2,
         "SS": 0.3,
         "3B": 0.2
       },
       "infield_error": 0.2,
+      "infield_tdp": {
+        "2B": 0.0,
+        "SS": 0.0
+      },
       "infield_arm": {
-        "1B": 0.2,
+        "1B": 0.1,
         "2B": 0.2,
         "SS": 0.2,
         "3B": 0.3
@@ -121,7 +144,32 @@ export const DEFAULT_BATTER_WEIGHTS = {
     "stealing": 0.1,
     "running": 0.1
   },
-  "scout_accuracy": 0.0
+  "scout_accuracy": 0.0,
+  "position": {
+    "points_per_run": 0.15,
+    "C": 12,
+    "SS": 7,
+    "2B": 3,
+    "CF": 3,
+    "3B": 2,
+    "LF": -7,
+    "RF": -7,
+    "1B": -12,
+    "DH": -17,
+    "versatility": 0.5,
+    "versatility_min_rating": 50
+  },
+  "potential_model": {
+    "age_strength": 1.0,
+    "zero_age": 27,
+    "span_years": 8,
+    "scout_shrink": 1.0,
+    "acc_very_high": 1.0,
+    "acc_high": 0.85,
+    "acc_average": 0.7,
+    "acc_low": 0.5,
+    "acc_very_low": 0.35
+  }
 };
 
 export function defaultPitcherWeights() {
@@ -130,4 +178,80 @@ export function defaultPitcherWeights() {
 
 export function defaultBatterWeights() {
   return structuredClone(DEFAULT_BATTER_WEIGHTS);
+}
+
+function mergeDeep(defaults, saved) {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return structuredClone(defaults);
+  const out = structuredClone(defaults);
+  for (const [k, v] of Object.entries(saved)) {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = mergeDeep(out[k] && typeof out[k] === "object" ? out[k] : {}, v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+/** Fill knobs added after a user saved their tree (role, potential_model, …) with defaults. */
+export function mergePitcherWeights(saved) {
+  return mergeDeep(DEFAULT_PITCHER_WEIGHTS, saved);
+}
+
+export function mergeBatterWeights(saved) {
+  const out = mergeDeep(DEFAULT_BATTER_WEIGHTS, saved);
+  // Migrate untouched old 1B defaults (range/arm 0.2 counted like a middle infielder).
+  const inf = out.defense?.infield;
+  if (inf?.infield_range?.["1B"] === 0.2) inf.infield_range["1B"] = DEFAULT_BATTER_WEIGHTS.defense.infield.infield_range["1B"];
+  if (inf?.infield_arm?.["1B"] === 0.2) inf.infield_arm["1B"] = DEFAULT_BATTER_WEIGHTS.defense.infield.infield_arm["1B"];
+  return out;
+}
+
+const _pCache = new WeakMap();
+const _bCache = new WeakMap();
+/** Cached defaults-filled view of a tree (identity-keyed; scoring never mutates it). */
+export function pitcherWeightsWithDefaults(w) {
+  if (!w || typeof w !== "object") return mergePitcherWeights(null);
+  if (!_pCache.has(w)) _pCache.set(w, mergePitcherWeights(w));
+  return _pCache.get(w);
+}
+export function batterWeightsWithDefaults(w) {
+  if (!w || typeof w !== "object") return mergeBatterWeights(null);
+  if (!_bCache.has(w)) _bCache.set(w, mergeBatterWeights(w));
+  return _bCache.get(w);
+}
+
+/**
+ * Fraction (0..1) of the POT − current gap that is believed.
+ * Age: clamp((zero_age − age)/span, 0, 1) — at/after zero_age potential ≈ current (no double count).
+ * Scout accuracy (SctAcc text) shrinks the gap further. Missing Age/SctAcc → no discount.
+ */
+export function potentialGapFactor(player, model) {
+  const m = model || DEFAULT_PITCHER_WEIGHTS.potential_model;
+  let f = 1;
+  const age = parseFloat(player?.Age);
+  const strength = m.age_strength ?? 1;
+  if (Number.isFinite(age) && strength > 0) {
+    const span = m.span_years > 0 ? m.span_years : 8;
+    const dev = Math.min(1, Math.max(0, ((m.zero_age ?? 27) - age) / span));
+    f *= 1 - strength * (1 - dev);
+  }
+  const shrink = m.scout_shrink ?? 1;
+  if (shrink > 0) {
+    const t = String(player?.SctAcc ?? "").trim().toLowerCase().replace(/[.\-_]/g, " ").replace(/\s+/g, " ");
+    const key = {
+      "very high": "acc_very_high", "v high": "acc_very_high", "vhigh": "acc_very_high",
+      high: "acc_high", average: "acc_average", avg: "acc_average",
+      low: "acc_low", "very low": "acc_very_low", "v low": "acc_very_low", vlow: "acc_very_low",
+    }[t];
+    const mult = key != null ? m[key] : null;
+    if (Number.isFinite(mult)) f *= 1 - shrink * (1 - mult);
+  }
+  return f;
+}
+
+/** current + (potential − current) × factor; a missing current rating leaves the potential alone. */
+export function effectivePotential(current, potential, factor) {
+  if (!(current > 0) || !(potential > 0) || factor >= 1) return potential;
+  return current + (potential - current) * factor;
 }
