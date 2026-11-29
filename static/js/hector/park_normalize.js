@@ -20,18 +20,31 @@ export const PARK_ADJUSTABLE_STATS = new Set([
 ]);
 
 /**
+ * Which park factor drives a stat.
+ * hr: PF HR · avg: PF AVG · blend: HR/PF blend (SLG, OPS, wOBA) · overall: PF · iso: adjSLG − adjAVG
  * @param {string} label
- * @returns {"hr"|"avg"|"overall"|null}
+ * @returns {"hr"|"avg"|"blend"|"overall"|"iso"|null}
  */
 export function pfKeyForStat(label) {
   if (label === "HR" || label === "HR/9") return "hr";
-  if (["AVG", "OBP", "SLG", "OPS", "ISO", "wOBA"].includes(label)) return "avg";
+  if (label === "AVG" || label === "OBP") return "avg";
+  if (label === "SLG" || label === "OPS" || label === "wOBA") return "blend";
+  if (label === "ISO") return "iso";
   if (["ERA", "WHIP", "FIP"].includes(label)) return "overall";
   return null;
 }
 
 export function isParkAdjustableStat(label) {
   return PARK_ADJUSTABLE_STATS.has(label);
+}
+
+/**
+ * Season stats include only ~half home games, so a park factor applies at half weight:
+ * effective = 0.5 * pf + 0.5 (road games are neutral on average).
+ */
+export const PARK_HOME_WEIGHT = 0.5;
+export function halfWeightPf(pf) {
+  return PARK_HOME_WEIGHT * pf + (1 - PARK_HOME_WEIGHT);
 }
 
 function validPf(n) {
@@ -52,21 +65,46 @@ export function parkFactorsForPlayer(player, teamList) {
   return { pf, pfHr, pfAvg, hasTeam: !!team };
 }
 
+function adjustWithPf(rawNumber, pf) {
+  if (!(pf > 0)) return rawNumber;
+  return rawNumber / halfWeightPf(pf);
+}
+
 /**
- * Neutral-park estimate: raw / pf (hitter-friendly parks dial counting/rates down).
+ * Neutral-park estimate: raw / (0.5*pf + 0.5) (hitter-friendly parks dial counting/rates down).
+ * AVG/OBP use PF AVG; SLG/OPS/wOBA use the mean of PF HR and PF; HR and HR/9 use PF HR;
+ * ERA/WHIP/FIP use PF. ISO = adjSLG − adjAVG when `ctx` carries raw SLG and AVG.
  * @param {string} label
  * @param {number} rawNumber
  * @param {{ pf: number, pfHr: number, pfAvg: number }} factors
+ * @param {{ slg?: number|null, avg?: number|null }} [ctx] raw SLG/AVG for ISO
  */
-export function adjustStatValue(label, rawNumber, factors) {
+export function adjustStatValue(label, rawNumber, factors, ctx = null) {
   const key = pfKeyForStat(label);
   if (!key || !Number.isFinite(rawNumber)) return rawNumber;
-  let pf = 1;
-  if (key === "hr") pf = factors.pfHr;
-  else if (key === "avg") pf = factors.pfAvg;
-  else pf = factors.pf;
-  if (!(pf > 0)) return rawNumber;
-  return rawNumber / pf;
+  switch (key) {
+    case "hr":
+      return adjustWithPf(rawNumber, factors.pfHr);
+    case "avg":
+      return adjustWithPf(rawNumber, factors.pfAvg);
+    case "blend":
+      return adjustWithPf(rawNumber, (factors.pfHr + factors.pf) / 2);
+    case "iso": {
+      if (Number.isFinite(ctx?.slg) && Number.isFinite(ctx?.avg)) {
+        return (
+          adjustStatValue("SLG", ctx.slg, factors) - adjustStatValue("AVG", ctx.avg, factors)
+        );
+      }
+      return adjustWithPf(rawNumber, (factors.pfHr + factors.pf) / 2);
+    }
+    default:
+      return adjustWithPf(rawNumber, factors.pf);
+  }
+}
+
+function isoContext(label, player) {
+  if (label !== "ISO") return null;
+  return { slg: parseStatNumber(player?.SLG), avg: parseStatNumber(player?.AVG) };
 }
 
 function parseStatNumber(rawDisplay) {
@@ -108,7 +146,7 @@ export function parkAdjustedDisplay(label, rawDisplay, player, teamList, enabled
   const n = parseStatNumber(raw);
   if (n == null) return raw;
   const factors = parkFactorsForPlayer(player, teamList);
-  const adj = adjustStatValue(label, n, factors);
+  const adj = adjustStatValue(label, n, factors, isoContext(label, player));
   return formatAdjustedStat(label, adj, raw);
 }
 
@@ -120,7 +158,7 @@ export function parkAdjustedNumber(label, rawDisplay, player, teamList, enabled)
   const n = parseStatNumber(rawDisplay);
   if (n == null) return null;
   if (!enabled || !isParkAdjustableStat(label)) return n;
-  return adjustStatValue(label, n, parkFactorsForPlayer(player, teamList));
+  return adjustStatValue(label, n, parkFactorsForPlayer(player, teamList), isoContext(label, player));
 }
 
 /** True when Team List has at least one row (toggle can be enabled). */
@@ -128,19 +166,27 @@ export function hasTeamListParks(teamList) {
   return Array.isArray(teamList) && teamList.length > 0;
 }
 
-/** Soft clamp so extreme parks don't dominate trade value. */
+/** Soft clamp so extreme parks don't dominate trade value (only used when opted in). */
 const TRADE_MULT_MIN = 0.8;
 const TRADE_MULT_MAX = 1.25;
 
 /**
- * Multiplier for Trade Total when Neutral park is on.
- * Batters: 1 / √(PF_AVG × PF_HR) — hitter parks dial value down.
- * Pitchers: overall PF — hitter parks dial value up (tougher environment).
+ * Scores.total is built from park-independent ratings, and WAR / wRC+ / ERA+ are already
+ * park-adjusted by OOTP, so scaling a ratings total by park double-counts nothing real.
+ * Default OFF: multiplier is 1.0. Set to true only to restore the legacy scaling.
+ */
+export const PARK_TRADE_TOTAL_SCALING = false;
+
+/**
+ * Multiplier for Trade Total when Neutral park is on. 1.0 (no-op) unless
+ * PARK_TRADE_TOTAL_SCALING is enabled; API kept for pages/trade.js callers.
+ * Legacy mode — batters: 1 / √(PF_AVG × PF_HR); pitchers: overall PF.
  * @param {object} player
  * @param {"batter"|"pitcher"} playerType
  * @param {object[]} teamList
  */
 export function parkTradeTotalMultiplier(player, playerType, teamList) {
+  if (!PARK_TRADE_TOTAL_SCALING) return 1;
   const f = parkFactorsForPlayer(player, teamList);
   let mult = 1;
   if (playerType === "pitcher") {
@@ -153,7 +199,7 @@ export function parkTradeTotalMultiplier(player, playerType, teamList) {
 }
 
 /**
- * Trade-facing Total (Scores.total × park multiplier when enabled).
+ * Trade-facing Total (Scores.total × park multiplier; multiplier is 1.0 by default).
  * @param {number} rawTotal
  * @param {object} player
  * @param {"batter"|"pitcher"} playerType

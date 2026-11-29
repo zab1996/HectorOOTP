@@ -2,6 +2,15 @@
 
 What changed since **Hector 2.4.5 Beta** (Python/Tkinter desktop), through the move to a browser app and ideas drawn from **PortalOOTP**.
 
+## Unreleased — league / normalisation math
+
+- **Percentiles:** real 0 values (0.00 HR/9, 0.0 WAR, 0 ZR) are ranked instead of dropped; missing = blank/“-”. Production-stat pools need a minimum sample (batters PA ≥ 100 or G ≥ 30, SP IP ≥ 40, RP IP ≥ 15; `PERCENTILE_QUALIFIERS`) and pitcher stats rank SP vs SP / RP vs RP.
+- **Neutral park:** factors now apply at half weight (`raw / (0.5·PF + 0.5)`); SLG/OPS/wOBA use PF HR/PF blend, AVG/OBP use PF AVG, ISO = adjSLG − adjAVG. Trade Total is no longer park-scaled (`parkTradeTotalMultiplier` returns 1.0; legacy behind `PARK_TRADE_TOTAL_SCALING`).
+- **Archetypes:** descending curves clamp to the first knot (17–18-year-olds no longer zeroed for Youth/Prospect); production rates regress toward league average by PA/IP; batter K% now reads SO% (Batter).
+- **Teams / League:** slot model (top 9 batters, 5 SP, 7 RP; PA/IP-weighted) instead of unweighted all-roster sums; POS “P” included; League uses explicit majors only; YoY regresses W% toward .500 (k = 70); removed league_trend; super teams work with <10 clubs.
+- **Radar:** ARS = mean of top-3 pitches; DEF position-weighted.
+- **Parse:** `ipToDecimal` (45.2 = 45⅔) and `veloMidpoint` helpers.
+
 ## Acknowledgments
 
 Thanks to **PortalOOTP** and **quarterback** for the inspiration for the improvement ideas.
