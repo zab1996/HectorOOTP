@@ -59,8 +59,8 @@ Not in 2.4.5; beyond or distinct from Portal where noted:
 ## Unreleased — core scoring (math/core)
 
 - **Pitcher role value (ratings)** — Total × role factor (SP 1.0, RP/CL 0.88; SPs with STM < 40 get up to −15% extra); pitcher penalties now multiplied by a configurable Penalty scale (default 10) so they are no longer no-ops. Pitcher core weights (Stuff/Movement/Control) unchanged. Options → Pitcher weights → Role.
-- **Batter positional value (ratings)** — runs-scale positional adjustment (C +12 … DH −17) × Points per run (default 0.15; 0 = off), with partial credit for strong secondary-position ratings. 1B range/arm defaults lowered 0.2 → 0.1; optional TDP weights for 2B/SS (default 0).
+- **Batter positional value (ratings)** — runs-scale positional adjustment (C +12 … DH −17) × Points per run (**default 0 = off**; Calibrate reports r(Total, WAR) at 0/0.05/0.1/0.15 so you can test it in your league), with partial credit for strong secondary-position ratings. 1B range/arm defaults unchanged (0.2); optional TDP weights for 2B/SS (default 0).
 - **Potential model** — POT − current gap scaled by age (full ≤19, none ≥27) and scout accuracy (Very High 1.0 … Very Low 0.35), batters and pitchers, Draft included. Options → Potential model.
 - **Stats mode sample size** — wRC+/OPS+/ERA+/FIP- are now regressed to league average (baseline) by `n/(n+k)` instead of shrunk toward 0. `sample_reliability.regression: 0` restores the old behavior.
-- **Calibrate to my league** (opt-in, batters only) — OLS of wRC+ on batter ratings; review proposed vs current weights, then Apply.
-- Saved weight trees from older versions are filled with the new defaults automatically (old untouched 1B 0.2 range/arm migrate to 0.1).
+- **Calibrate to my league** (opt-in, batters only) — OLS of wRC+ on batter ratings; review proposed vs current weights, then Apply. Also shows r(Total, WAR) for MLB batters at several positional Points-per-run values.
+- Saved weight trees from older versions are filled with the new defaults automatically (no value migrations).

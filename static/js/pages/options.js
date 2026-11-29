@@ -231,6 +231,24 @@ function fmtR(v) {
   return Number.isFinite(v) ? v.toFixed(3) : "—";
 }
 
+function warSweepHtml(sw) {
+  if (!sw?.ok) {
+    return `<p class="muted">Positional-value test needs ≥30 MLB batters with ≥80 G and WAR.</p>`;
+  }
+  const cells = sw.rows
+    .map((r) => `<td${r.points_per_run === sw.current.points_per_run ? " style=\"font-weight:bold\"" : ""}>${fmtR(r.r)}</td>`)
+    .join("");
+  const heads = sw.rows.map((r) => `<th>${r.points_per_run}</th>`).join("");
+  return `
+    <h3>Positional value test (off by default)</h3>
+    <p class="muted">Correlation of ratings Total with WAR for ${sw.n} MLB batters (≥80 G) at each
+    “Points per run” setting (Options → Batter weights → Positional value). Currently
+    <strong>${sw.current.points_per_run}</strong> (r = ${fmtR(sw.current.r)}). Higher is better in your league;
+    set the best value by hand if it beats 0.</p>
+    <table class="data-table"><thead><tr><th>Points per run</th>${heads}</tr></thead>
+    <tbody><tr><td>r(Total, WAR)</td>${cells}</tr></tbody></table>`;
+}
+
 function renderCalibration() {
   const out = document.getElementById("calibrate-result");
   const applyBtn = document.getElementById("calibrate-apply");
@@ -257,6 +275,7 @@ function renderCalibration() {
     (unconstrained OLS ${fmtR(c.r_ols)}).</p>
     <table class="data-table"><thead><tr><th>Rating</th><th>Current</th><th>Proposed</th><th>Raw wRC+ per rating pt</th></tr></thead>
     <tbody>${rows}</tbody></table>
+    ${warSweepHtml(c.war_sweep)}
     <p class="muted">Apply sets both the current and potential offense weights to the proposed shape
     (each rescaled to its existing total).</p>`;
   applyBtn.hidden = false;

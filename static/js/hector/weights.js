@@ -112,7 +112,7 @@ export const DEFAULT_BATTER_WEIGHTS = {
     },
     "infield": {
       "infield_range": {
-        "1B": 0.1,
+        "1B": 0.2,
         "2B": 0.2,
         "SS": 0.3,
         "3B": 0.2
@@ -123,7 +123,7 @@ export const DEFAULT_BATTER_WEIGHTS = {
         "SS": 0.0
       },
       "infield_arm": {
-        "1B": 0.1,
+        "1B": 0.2,
         "2B": 0.2,
         "SS": 0.2,
         "3B": 0.3
@@ -146,7 +146,7 @@ export const DEFAULT_BATTER_WEIGHTS = {
   },
   "scout_accuracy": 0.0,
   "position": {
-    "points_per_run": 0.15,
+    "points_per_run": 0,
     "C": 12,
     "SS": 7,
     "2B": 3,
@@ -199,12 +199,7 @@ export function mergePitcherWeights(saved) {
 }
 
 export function mergeBatterWeights(saved) {
-  const out = mergeDeep(DEFAULT_BATTER_WEIGHTS, saved);
-  // Migrate untouched old 1B defaults (range/arm 0.2 counted like a middle infielder).
-  const inf = out.defense?.infield;
-  if (inf?.infield_range?.["1B"] === 0.2) inf.infield_range["1B"] = DEFAULT_BATTER_WEIGHTS.defense.infield.infield_range["1B"];
-  if (inf?.infield_arm?.["1B"] === 0.2) inf.infield_arm["1B"] = DEFAULT_BATTER_WEIGHTS.defense.infield.infield_arm["1B"];
-  return out;
+  return mergeDeep(DEFAULT_BATTER_WEIGHTS, saved);
 }
 
 const _pCache = new WeakMap();

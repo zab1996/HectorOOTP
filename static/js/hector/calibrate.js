@@ -6,7 +6,8 @@
  * Nothing is applied automatically — the caller shows the proposal and the user clicks Apply.
  */
 import { batterGamesPlayed, hasStatCell, parseStatValue } from "./stat_weights.js";
-import { defaultBatterWeights } from "./weights.js";
+import { defaultBatterWeights, mergeBatterWeights } from "./weights.js";
+import { calculateBatterScore } from "./batters.js";
 
 /** [export column, key in weights.overall, key in weights.potential] */
 export const CALIBRATION_FIELDS = [
@@ -129,6 +130,7 @@ export function calibrateBatterWeights(batters, currentWeights = null, { minGame
     r_current: pearson(dot(currentW), ys),
     r_proposed: pearson(dot(proposed), ys),
     r_ols: pearson(fit, ys),
+    war_sweep: positionalWarSweep(batters, cur),
     current_overall_sum: curOverallSum,
     current_potential_sum: curPotentialSum,
     fields: CALIBRATION_FIELDS.map(([col, key, potKey], i) => ({
@@ -142,6 +144,40 @@ export function calibrateBatterWeights(batters, currentWeights = null, { minGame
       proposed_potential: (pos[i] / posSum) * curPotentialSum,
     })),
   };
+}
+
+export const POSITION_SWEEP_VALUES = [0, 0.05, 0.1, 0.15];
+export const WAR_CHECK_MIN_GAMES = 80;
+
+/**
+ * r(ratings Total, WAR) for MLB batters with >= minGames at the given weights,
+ * re-evaluated at several positional points_per_run values so users can test the feature
+ * on their own league. Every other setting stays as in `weights`.
+ */
+export function positionalWarSweep(batters, weights = null, { minGames = WAR_CHECK_MIN_GAMES, values = POSITION_SWEEP_VALUES } = {}) {
+  const base = mergeBatterWeights(weights);
+  const hasLev = (batters || []).some((b) => String(b?.Lev ?? "").trim() === "Major League");
+  const pool = [];
+  for (const b of batters || []) {
+    if (hasLev && String(b.Lev ?? "").trim() !== "Major League") continue;
+    const g = batterGamesPlayed(b);
+    if (g == null || g < minGames) continue;
+    const warCell = b["WAR (Batter)"] ?? b.WAR;
+    if (!hasStatCell(warCell)) continue;
+    pool.push({ b, war: parseStatValue(warCell) });
+  }
+  if (pool.length < CALIBRATION_MIN_SAMPLE) return { ok: false, n: pool.length, rows: [] };
+  const wars = pool.map((p) => p.war);
+  const rowFor = (ppr) => {
+    const w = structuredClone(base);
+    w.position = { ...(w.position || {}), points_per_run: ppr };
+    const totals = pool.map((p) => calculateBatterScore(p.b, w, false).total);
+    return { points_per_run: ppr, r: pearson(totals, wars) };
+  };
+  const rows = values.map(rowFor);
+  const currentPpr = base.position?.points_per_run ?? 0;
+  const current = values.includes(currentPpr) ? rows.find((r) => r.points_per_run === currentPpr) : rowFor(currentPpr);
+  return { ok: true, n: pool.length, rows, current };
 }
 
 /** New batter weight tree with the calibrated overall + potential weights (rounded to 3 dp). */

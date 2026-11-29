@@ -19,7 +19,7 @@ export const BATTER_SECTIONS = [
   ["defense", "Defense", "Position-gated fielding only (catcher / IF / OF tools for that player’s POS; DH gets 0)."],
   ["baserunning", "Baserunning", "Speed, Stealing, and Running ratings."],
   ["scout_accuracy", "Scout accuracy", "Optional nudge from SctAcc. Default weight is 0."],
-  ["position", "Positional value", "Runs-scale positional adjustment (C/SS premium, 1B/DH penalty) converted to score points. Set Points per run to 0 to turn off."],
+  ["position", "Positional value", "Runs-scale positional adjustment (C/SS premium, 1B/DH penalty) converted to score points. Off by default (Points per run = 0) — test with Options → Calibrate, which reports the correlation with WAR at several settings."],
   ["potential_model", "Potential model (age & scouting)", "How much of the POT − current gap is believed: fades with age and shrinks with low scout accuracy."],
 ];
 
@@ -39,8 +39,8 @@ export const DEFENSE_POSITION_GROUPS = [
   {
     title: "1B",
     fields: [
-      ["defense.infield.infield_range.1B", "Range (reduced)"],
-      ["defense.infield.infield_arm.1B", "Arm (reduced)"],
+      ["defense.infield.infield_range.1B", "Range"],
+      ["defense.infield.infield_arm.1B", "Arm"],
     ],
   },
   {
@@ -176,13 +176,13 @@ export const WEIGHT_FIELD_TIPS = {
   "defense.infield.infield_range.SS":
     "SS only: IF RNG. Default 0.3 (boosted vs 0.2 at 1B/2B/3B).",
   "defense.infield.infield_range.1B":
-    "1B only: IF RNG. Default 0.1 (was 0.2) — first base barely uses range, so it no longer counts like a middle infielder.",
+    "1B only: IF RNG. Default 0.2. Lower it (e.g. 0.1) if you think first base shouldn’t count like a middle infielder — on the sample league this lowered the correlation with WAR.",
   "defense.infield.infield_range.2B":
     "2B only: IF RNG. Default 0.2.",
   "defense.infield.infield_range.3B":
     "3B only: IF RNG. Default 0.2.",
   "defense.infield.infield_arm.1B":
-    "1B only: IF ARM. Default 0.1 (was 0.2).",
+    "1B only: IF ARM. Default 0.2.",
   "defense.infield.infield_arm.2B":
     "2B only: IF ARM. Default 0.2.",
   "defense.infield.infield_arm.3B":
@@ -206,7 +206,7 @@ export const WEIGHT_FIELD_TIPS = {
     "SS only: TDP (turn double play). Default 0 — raise (e.g. 0.05–0.1) to reward pivot ability.",
 
   "position.points_per_run":
-    "Score points per run of positional adjustment. 0 turns the positional adjustment off. Default 0.15 (SS +7 runs ≈ +1 point, 1B −12 ≈ −1.8).",
+    "Score points per run of positional adjustment. Default 0 = off. Try 0.05–0.15 (at 0.15: SS +7 runs ≈ +1 point, 1B −12 ≈ −1.8); Calibrate shows r(Total, WAR) for 0 / 0.05 / 0.1 / 0.15 in your league.",
   "position.versatility":
     "Share (0–1) of the gap to a more premium position credited when the player also rates ≥ the minimum there (per-position ratings columns). 0 = primary POS only.",
   "position.versatility_min_rating":
@@ -292,7 +292,7 @@ export const SECTION_BLURBS = {
   potential_model:
     "Potential is only worth what is likely to be realised: the POT − current gap is scaled by age (full strength at 19 and younger, none at 27+, where potential ≈ current) and by scout accuracy (Very High 1.0 / High 0.85 / Average 0.7 / Low 0.5 / Very Low 0.35). Applies to batters and pitchers, including Draft.",
   position:
-    "Adds a runs-scale positional value (C +12, SS +7, 2B/CF +3, 3B +2, LF/RF −7, 1B −12, DH −17) × Points per run to ratings Total. Players who rate well at a more premium position (per-position ratings) earn part of the gap. Ratings mode only — stats WAR already includes position.",
+    "Off by default (Points per run 0) — test with Calibrate. Adds a runs-scale positional value (C +12, SS +7, 2B/CF +3, 3B +2, LF/RF −7, 1B −12, DH −17) × Points per run to ratings Total. Players who rate well at a more premium position (per-position ratings) earn part of the gap. Ratings mode only — stats WAR already includes position.",
   role:
     "Relievers pitch far fewer innings than starters, so ratings Total is multiplied by a role factor (SP 1.0, RP/CL 0.88 by default) and SPs with low stamina get an extra discount. Penalties are multiplied by Penalty scale so they matter next to a ~110-point Total. Ratings mode only; core Stuff/Movement/Control weights are unaffected.",
   defense:
