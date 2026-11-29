@@ -224,7 +224,11 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     }
     url.searchParams.set("tab", next);
     window.history.replaceState({}, "", url.pathname + "?" + url.searchParams.toString());
-    // --- Calibrate to my league (batters only, opt-in) ---
+    render();
+  });
+});
+
+// --- Calibrate to my league (batters only, opt-in) ---
 let calibration = null;
 
 function fmtR(v) {
@@ -299,10 +303,6 @@ document.getElementById("calibrate-apply").addEventListener("click", async () =>
   calibration = null;
   renderCalibration();
   render();
-});
-
-render();
-  });
 });
 
 document.getElementById("links-form").addEventListener("submit", async (e) => {
