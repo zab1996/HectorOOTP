@@ -6,14 +6,25 @@ export const MIN_INNINGS_PITCHED = 20;
 /** Starters need more IP so tiny hot streaks don't rank on rate stats alone */
 export const MIN_INNINGS_SP = 40;
 
-/** IP at which rate stats (ERA+) get full weight; below this they are scaled down linearly */
+/**
+ * Rate stats (ERA+, FIP-, wRC+, OPS+) are regressed to the league mean (the stat's baseline):
+ *   adj = mean + (value − mean) × n / (n + k)
+ * `regression_k_*` is the sample (IP / G) at which the observed value gets 50% weight.
+ * `regression: 0` restores the legacy behavior (contribution × min(1, n / full_sample_*)).
+ * full_sample_* are only used by that legacy mode and by Teams.
+ */
 export const PITCHER_SAMPLE_RELIABILITY = {
   full_sample_ip_sp: 120,
   full_sample_ip_rp: 50,
+  regression: 1,
+  regression_k_ip_sp: 60,
+  regression_k_ip_rp: 25,
 };
 
 export const BATTER_SAMPLE_RELIABILITY = {
   full_sample_g: 120,
+  regression: 1,
+  regression_k_g: 55,
 };
 
 export const BATTER_STAT_WEIGHTS = {

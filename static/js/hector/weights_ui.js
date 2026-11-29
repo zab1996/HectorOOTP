@@ -7,7 +7,9 @@ export const PITCHER_SECTIONS = [
   ["pitch_arsenal", "Pitch arsenal (current)", "Weights for each current pitch grade (FB, SL, …)."],
   ["pitch_arsenal_potential", "Pitch arsenal (potential)", "Weights for each pitch’s potential grade."],
   ["other_attributes", "Other attributes", "Stamina, pitch count, G/F, scout accuracy, etc."],
-  ["penalties", "Penalties", "Flat deductions when triggers fire. Current penalties hit Current Score; potential penalties hit Potential Score; both feed Total. Scaled by Meta → Penalties."],
+  ["penalties", "Penalties", "Flat deductions when triggers fire. Current penalties hit Current Score; potential penalties hit Potential Score; both feed Total. Scaled by Meta → Penalties and Role → Penalty scale."],
+  ["role", "Role value (SP vs RP/CL)", "Ratings Total is multiplied by a role factor so relievers don’t outrank comparable starters; low-stamina SPs slide toward it."],
+  ["potential_model", "Potential model (age & scouting)", "How much of the POT − current gap is believed: fades with age and shrinks with low scout accuracy."],
 ];
 
 export const BATTER_SECTIONS = [
@@ -17,6 +19,8 @@ export const BATTER_SECTIONS = [
   ["defense", "Defense", "Position-gated fielding only (catcher / IF / OF tools for that player’s POS; DH gets 0)."],
   ["baserunning", "Baserunning", "Speed, Stealing, and Running ratings."],
   ["scout_accuracy", "Scout accuracy", "Optional nudge from SctAcc. Default weight is 0."],
+  ["position", "Positional value", "Runs-scale positional adjustment (C/SS premium, 1B/DH penalty) converted to score points. Off by default (Points per run = 0) — test with Options → Calibrate, which reports the correlation with WAR at several settings."],
+  ["potential_model", "Potential model (age & scouting)", "How much of the POT − current gap is believed: fades with age and shrinks with low scout accuracy."],
 ];
 
 /**
@@ -63,6 +67,13 @@ export const DEFENSE_POSITION_GROUPS = [
   {
     title: "Infield (all IF)",
     fields: [["defense.infield.infield_error", "Error"]],
+  },
+  {
+    title: "Turn double play (TDP)",
+    fields: [
+      ["defense.infield.infield_tdp.2B", "2B"],
+      ["defense.infield.infield_tdp.SS", "SS"],
+    ],
   },
   {
     title: "LF",
@@ -114,7 +125,7 @@ export const WEIGHT_FIELD_TIPS = {
   "penalties.penalty_sp_low_pitches":
     "Current (SP only): if # of pitches (PIT) is under 4, this value is added to Current / Total (default negative). Does not apply to RP/CL.",
   "penalties.penalty_sp_low_stamina":
-    "Current (SP only): if Stamina (STM) is under 50, this value is added to Current / Total (default negative). Does not apply to RP/CL.",
+    "Current (SP only): if Stamina (STM) is under 50, this value × Role → Penalty scale is added to Current / Total (default negative). Does not apply to RP/CL.",
   "penalties.penalty_sp_low_control":
     "Current (SP only): if Control (CON) is under 50, this value is added to Current / Total (default negative). Does not apply to RP/CL.",
   "penalties.penalty_sp_low_control_potential":
@@ -165,7 +176,7 @@ export const WEIGHT_FIELD_TIPS = {
   "defense.infield.infield_range.SS":
     "SS only: IF RNG. Default 0.3 (boosted vs 0.2 at 1B/2B/3B).",
   "defense.infield.infield_range.1B":
-    "1B only: IF RNG. Default 0.2.",
+    "1B only: IF RNG. Default 0.2. Lower it (e.g. 0.1) if you think first base shouldn’t count like a middle infielder — on the sample league this lowered the correlation with WAR.",
   "defense.infield.infield_range.2B":
     "2B only: IF RNG. Default 0.2.",
   "defense.infield.infield_range.3B":
@@ -189,6 +200,52 @@ export const WEIGHT_FIELD_TIPS = {
   "defense.outfield.outfield_range.RF":
     "RF only: OF RNG. Default 0.2.",
 
+  "defense.infield.infield_tdp.2B":
+    "2B only: TDP (turn double play). Default 0 — raise (e.g. 0.05–0.1) to reward pivot ability.",
+  "defense.infield.infield_tdp.SS":
+    "SS only: TDP (turn double play). Default 0 — raise (e.g. 0.05–0.1) to reward pivot ability.",
+
+  "position.points_per_run":
+    "Score points per run of positional adjustment. Default 0 = off. Try 0.05–0.15 (at 0.15: SS +7 runs ≈ +1 point, 1B −12 ≈ −1.8); Calibrate shows r(Total, WAR) for 0 / 0.05 / 0.1 / 0.15 in your league.",
+  "position.versatility":
+    "Share (0–1) of the gap to a more premium position credited when the player also rates ≥ the minimum there (per-position ratings columns). 0 = primary POS only.",
+  "position.versatility_min_rating":
+    "Minimum position rating (20–80) before a secondary position counts; full credit at +20 above it.",
+  "position.C": "Runs-scale positional adjustment for catchers (default +12).",
+  "position.SS": "Runs-scale positional adjustment for SS (default +7).",
+  "position.2B": "Runs-scale positional adjustment for 2B (default +3).",
+  "position.CF": "Runs-scale positional adjustment for CF (default +3).",
+  "position.3B": "Runs-scale positional adjustment for 3B (default +2).",
+  "position.LF": "Runs-scale positional adjustment for LF (default −7).",
+  "position.RF": "Runs-scale positional adjustment for RF (default −7).",
+  "position.1B": "Runs-scale positional adjustment for 1B (default −12).",
+  "position.DH": "Runs-scale positional adjustment for DH (default −17).",
+
+  "role.sp_multiplier": "Ratings Total multiplier for starting pitchers. Default 1.0.",
+  "role.rp_multiplier":
+    "Ratings Total multiplier for relievers (RP). Default 0.88 — relievers throw a fraction of a starter’s innings. Lower it to rank them further below starters.",
+  "role.cl_multiplier": "Ratings Total multiplier for closers (CL). Default 0.88.",
+  "role.penalty_scale":
+    "Multiplies every penalty above (they are authored as small numbers). Default 10, so a −0.5 stamina penalty is −5 points on a ~110-point Total. Set 1 for the legacy near-zero penalties.",
+  "role.sp_stamina_threshold":
+    "SPs with STM under this get an extra role discount (workload closer to a reliever). Default 40.",
+  "role.sp_stamina_max_discount":
+    "Largest extra discount (fraction of Total) for an SP with STM 20. Scales linearly from 0 at the threshold. Default 0.15.",
+
+  "potential_model.age_strength":
+    "0–1. How strongly age discounts potential: believed share of the POT − current gap is clamp((zero age − age) ÷ span, 0, 1). 0 disables the age discount.",
+  "potential_model.zero_age":
+    "Age at/after which potential is treated as equal to current (no double counting). Default 27.",
+  "potential_model.span_years":
+    "Years over which the gap fades in: full gap at zero age − span (default 19), none at zero age. Default 8.",
+  "potential_model.scout_shrink":
+    "0–1. How strongly scout accuracy (SctAcc) shrinks the POT − current gap. 0 disables.",
+  "potential_model.acc_very_high": "Share of the POT gap believed for Very High scout accuracy. Default 1.0.",
+  "potential_model.acc_high": "Share believed for High scout accuracy. Default 0.85.",
+  "potential_model.acc_average": "Share believed for Average scout accuracy. Default 0.7.",
+  "potential_model.acc_low": "Share believed for Low scout accuracy. Default 0.5.",
+  "potential_model.acc_very_low": "Share believed for Very Low scout accuracy. Default 0.35.",
+
   "baserunning.speed":
     "Weight for Speed (SPE).",
   "baserunning.stealing":
@@ -204,18 +261,18 @@ export const WEIGHT_FIELD_TIPS = {
   "stat_weights.rWAR.weight":
     "rWAR contribution to stats Total. Overlaps with WAR — raise this and lower WAR if you prefer rWAR.",
   "stat_weights.ERA+.weight":
-    "ERA+ contribution (sample-scaled with IP). Park-adjusted results.",
+    "ERA+ contribution (regressed to league average at low IP). Park-adjusted results.",
   "stat_weights.FIP-.weight":
-    "FIP- contribution (sample-scaled; lower is better). Isolates pitcher skill from team defense — used on the Pitchers tab for true individual value. Teams tab uses raw FIP (+ SIERA) instead because franchise defense matters there.",
+    "FIP- contribution (regressed at low IP; lower is better). Isolates pitcher skill from team defense — used on the Pitchers tab for true individual value. Teams tab uses raw FIP (+ SIERA) instead because franchise defense matters there.",
   "stat_weights.HLD.weight":
     "Holds — RP/CL only.",
 
   "stat_weights.wRC+.weight":
-    "wRC+ contribution (sample-scaled with games). Primary offense rate.",
+    "wRC+ contribution (regressed to league average at low games). Primary offense rate.",
   "stat_weights.WAR (Batter).weight":
     "Batter WAR contribution. Already includes offense, defense, and baserunning.",
   "stat_weights.OPS+.weight":
-    "OPS+ contribution (sample-scaled with games). Secondary offense rate.",
+    "OPS+ contribution (regressed to league average at low games). Secondary offense rate.",
   "stat_weights.ZR.weight":
     "Zone Rating. Default 0 — WAR already counts defense. Raise only for an intentional extra glove boost on top of WAR. Column still shows on Batters.",
   "stat_weights.UBR.weight":
@@ -232,6 +289,12 @@ export const SECTION_BLURBS = {
     "Adjust these if you prefer certain bat tools more than others — e.g. raise Power if you value thump over Contact/Eye.",
   potential:
     "Same idea as Offense (current): bump future tools you care about more, lower the ones you don’t.",
+  potential_model:
+    "Potential is only worth what is likely to be realised: the POT − current gap is scaled by age (full strength at 19 and younger, none at 27+, where potential ≈ current) and by scout accuracy (Very High 1.0 / High 0.85 / Average 0.7 / Low 0.5 / Very Low 0.35). Applies to batters and pitchers, including Draft.",
+  position:
+    "Off by default (Points per run 0) — test with Calibrate. Adds a runs-scale positional value (C +12, SS +7, 2B/CF +3, 3B +2, LF/RF −7, 1B −12, DH −17) × Points per run to ratings Total. Players who rate well at a more premium position (per-position ratings) earn part of the gap. Ratings mode only — stats WAR already includes position.",
+  role:
+    "Relievers pitch far fewer innings than starters, so ratings Total is multiplied by a role factor (SP 1.0, RP/CL 0.88 by default) and SPs with low stamina get an extra discount. Penalties are multiplied by Penalty scale so they matter next to a ~110-point Total. Ratings mode only; core Stuff/Movement/Control weights are unaffected.",
   defense:
     "Grouped by position. Only tools for the batter’s primary POS count (DH = 0). Defaults already boost premium glove spots: 3B Arm 0.3 (vs 0.2 at other IF), SS Range 0.3 (vs 0.2), and CF Range 0.3 (vs 0.2 LF/RF). IF Error and OF Error/Arm are shared across those positions.",
   baserunning:
@@ -255,9 +318,9 @@ export const SECTION_BLURBS = {
 
   // Panel-specific (looked up as `${prefix}:${key}` first)
   "pitcher-stats:sample_reliability":
-    "Rate stats (ERA+, FIP-) are scaled down when IP is below these full-sample targets (SP and RP separately). Contribution × min(1, IP ÷ full-sample IP). WAR, rWAR, and HLD are not sample-scaled. Min IP floors on the Pitchers tab still gate who gets a stats Total at all.",
+    "Rate stats (ERA+, FIP-) are regressed toward the league mean (their baseline, e.g. 100) by IP: adjusted = mean + (value − mean) × IP ÷ (IP + k). k = Regression k IP (SP / RP) — the IP at which the observed value gets half weight. Set Regression to 0 for the legacy behavior (contribution × min(1, IP ÷ full-sample IP), which shrinks toward 0). Full-sample IP is used only by the legacy mode and Teams. WAR, rWAR, and HLD are not regressed. Min IP floors on the Pitchers tab still gate who gets a stats Total at all.",
   "batter-stats:sample_reliability":
-    "Rate stats (wRC+, OPS+) are scaled down when games are below this full-sample target. Contribution × min(1, G ÷ full-sample G). WAR is not sample-scaled. Min G on the Batters tab still gates who gets a stats Total at all.",
+    "Rate stats (wRC+, OPS+) are regressed toward the league mean (their baseline, 100) by games: adjusted = mean + (value − mean) × G ÷ (G + k). k = Regression k G (≈55 G ≈ 200 PA) — the games at which the observed value gets half weight. Set Regression to 0 for the legacy behavior (contribution × min(1, G ÷ full-sample G), which shrinks toward 0). Full-sample G is used only by the legacy mode, Teams, and as the fallback when G is missing. WAR is not regressed. Min G on the Batters tab still gates who gets a stats Total at all.",
   "pitcher-stats:stat_weights":
     "WAR and rWAR overlap as counting value metrics — raise one and lower the other depending on which you prefer. FIP- isolates pitcher skill from team defense (Pitchers tab); Teams uses FIP (+ SIERA) because franchise defense is relevant there.",
   "batter-stats:stat_weights":
@@ -265,13 +328,13 @@ export const SECTION_BLURBS = {
 };
 
 export const PITCHER_STAT_SECTIONS = [
-  ["sample_reliability", "Rate-stat sample reliability", "How quickly ERA+/FIP- reach full weight as IP grows."],
+  ["sample_reliability", "Rate-stat sample reliability", "How strongly ERA+/FIP- are regressed to league average at low IP."],
   ["stat_weights", "Stat contribution weights", "Share of stats Total from WAR, ERA+, rWAR, FIP-, HLD, etc."],
   ["normalization", "Normalization ranges", "Clamp each raw stat to min–max, map to 0–scale_to, then apply weights."],
 ];
 
 export const BATTER_STAT_SECTIONS = [
-  ["sample_reliability", "Rate-stat sample reliability", "How quickly wRC+/OPS+ reach full weight as games grow."],
+  ["sample_reliability", "Rate-stat sample reliability", "How strongly wRC+/OPS+ are regressed to league average at low games."],
   ["stat_weights", "Stat contribution weights", "Share of stats Total from wRC+, WAR, OPS+ (ZR/UBR/CERA default off)."],
   ["normalization", "Normalization ranges", "Clamp each raw stat to min–max, map to 0–scale_to, then apply weights."],
 ];

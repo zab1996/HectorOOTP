@@ -67,6 +67,19 @@
         <button type="button" class="btn tab-btn" data-tab="pitcher-stats">Pitcher stats weights</button>
         <button type="button" class="btn tab-btn" data-tab="batter-stats">Batter stats weights</button>
       </div>
+      <section class="panel weight-group" id="calibrate-panel" hidden>
+        <h2>Calibrate to my league <span class="badge muted-badge">opt-in · batters only</span></h2>
+        <p class="muted">
+          Fits Contact / Gap / Power / Eye / K’s to <strong>wRC+</strong> in your own league (OLS over MLB batters with
+          ≥100 G), then rescales so the weights sum like your current ones. Nothing changes until you click Apply.
+          Pitcher weights are never changed.
+        </p>
+        <div class="options-actions">
+          <button type="button" class="btn" id="calibrate-run">Run calibration</button>
+          <button type="button" class="btn btn-accent" id="calibrate-apply" hidden>Apply proposed weights</button>
+        </div>
+        <div id="calibrate-result" class="muted"></div>
+      </section>
       <form id="weights-form">
         <div class="weight-panel" id="panel-pitchers"></div>
         <div class="weight-panel" id="panel-batters" hidden></div>
@@ -85,7 +98,7 @@
       </p>
     </section>
   </main>
-  <script type="module" src="static/js/pages/options.js?v=21"></script>
+  <script type="module" src="static/js/pages/options.js?v=22"></script>
   <script src="static/js/tooltips.js"></script>
 </body>
 </html>
